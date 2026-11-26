@@ -145,7 +145,7 @@ export function installApi(app, services, config, now) {
       reply.code(201).send(engine.spawn(user.id, identifier(req.params.id), req.body?.task)));
     route("GET", "/runs", (req, _reply, { engine, user }) =>
       engine.list(user.id, req.query.agentId === undefined ? undefined : identifier(req.query.agentId)));
-    route("GET", "/runs/:id", (req, _reply, { engine, user }) => engine.get(user.id, identifier(req.params.id)));
+    route("GET", "/runs/:id", (req, _reply, { engine, user }) => engine.details(user.id, identifier(req.params.id)));
     route("POST", "/runs/:id/kill", (req, _reply, { engine, user }) => engine.kill(user.id, identifier(req.params.id)));
     route("GET", "/runs/:id/events", (req, _reply, { engine, user }) => engine.events(user.id, identifier(req.params.id)));
     route("POST", "/runs/:id/approvals/:approvalId", (req, _reply, { engine, user }) =>

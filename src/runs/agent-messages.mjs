@@ -28,6 +28,12 @@ export function messageTools(tools, mode) {
   return mode === "question" ? tools.filter(({ permission }) => permission === "read") : tools;
 }
 
+function responseText(state, checkpoint) {
+  const last = checkpoint.messages?.at(-1);
+  return state === "done" && last?.role === "assistant" && !last.tool_calls?.length
+    ? last.content?.slice(0, 1600) ?? "" : "";
+}
+
 export function createAgentMessages(database) {
   const byChild = database.prepare(`
     SELECT m.*, a.name AS senderName FROM agent_messages m
@@ -38,6 +44,15 @@ export function createAgentMessages(database) {
     SELECT m.*, r.state, r.resume_json, a.name AS receiverName FROM agent_messages m
       JOIN runs r ON r.id=m.child_run_id JOIN agents a ON a.id=r.agent_id
     WHERE m.id=? AND m.parent_run_id=?
+  `);
+  const exchanges = database.prepare(`
+    SELECT m.id, m.mode, p.id AS senderRunId, a.name AS senderName,
+      r.id AS receiverRunId, b.name AS receiverName, r.task AS message, r.state, r.resume_json
+    FROM agent_messages m
+      JOIN runs p ON p.id=m.parent_run_id JOIN agents a ON a.id=p.agent_id
+      JOIN runs r ON r.id=m.child_run_id JOIN agents b ON b.id=r.agent_id
+    WHERE m.owner_id=? AND (m.parent_run_id=? OR m.child_run_id=?)
+    ORDER BY m.id
   `);
   const childState = database.prepare(`
     SELECT r.state FROM agent_messages m JOIN runs r ON r.id=m.child_run_id
@@ -89,6 +104,12 @@ export function createAgentMessages(database) {
 
   return {
     incoming: (childRunId) => byChild.get(childRunId),
+    conversation(ownerId, runId) {
+      return exchanges.all(ownerId, runId, runId).map(({ resume_json, ...exchange }) => ({
+        ...exchange,
+        reply: exchange.state === "done" ? responseText(exchange.state, JSON.parse(resume_json)) : "",
+      }));
+    },
     children(parentRunId) {
       return database.prepare("SELECT child_run_id AS id FROM agent_messages WHERE parent_run_id=? ORDER BY id").all(parentRunId);
     },
@@ -111,9 +132,7 @@ export function createAgentMessages(database) {
       const row = byMessage.get(id, parent);
       if (!row) deny("The agent message is no longer available");
       const checkpoint = JSON.parse(row.resume_json);
-      const last = checkpoint.messages?.at(-1);
-      const reply = row.state === "done" && last?.role === "assistant" && !last.tool_calls?.length
-        ? last.content?.slice(0, 1600) : "";
+      const reply = responseText(row.state, checkpoint);
       return {
         runId: row.child_run_id, agentName: row.receiverName, state: row.state,
         ...(reply ? { reply } : { error: "The receiving agent finished without a reply" }),

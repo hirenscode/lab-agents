@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card, Empty, ErrorText, Heading, Status } from "./common.jsx";
 import { activeStates, completedStates, formatDate, runLabels } from "./model.mjs";
-import { LogOutput } from "./log-output.mjs";
+import { LogOutput, MarkdownAnswer } from "./log-output.mjs";
 import { appendLogEvent, filterLog, logFilters } from "./run-log.mjs";
 
 const logLabels = {
@@ -50,9 +50,16 @@ export function RunView({ id, api, data, refresh }) {
   useEffect(() => {
     let live = true;
     const source = new EventSource(`/api/runs/${id}/stream`);
-    const update = () => api(`/runs/${id}`).then((snapshot) => {
-      if (live) setRun(snapshot);
-    }).catch((err) => { if (live) setError(err.message); });
+    let request = 0;
+    const update = async () => {
+      const version = ++request;
+      try {
+        const snapshot = await api(`/runs/${id}`);
+        if (live && version === request) setRun(snapshot);
+      } catch (err) {
+        if (live && version === request) setError(err.message);
+      }
+    };
     const receive = (message) => {
       try {
         const event = JSON.parse(message.data);
@@ -99,28 +106,31 @@ export function RunView({ id, api, data, refresh }) {
           onClick={() => update(`/runs/${id}/kill`)}>Kill run</Button>}</>} />
     <ErrorText message={error || run.error} />
     <div className="run-grid">
-      <Card className="panel log-panel">
-        <div className="card-top log-header">
-          <h2>Live log</h2>
-          <div className="log-controls">
-            {frozen && <Status state="idle">Paused</Status>}
-            <label className="log-filter">Show
-              <select aria-label="Log filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
-                {Object.entries(logFilters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
+      <div className="stack">
+        {run.conversation?.length > 0 && <Conversation run={run} />}
+        <Card className="panel log-panel">
+          <div className="card-top log-header">
+            <h2>Live log</h2>
+            <div className="log-controls">
+              {frozen && <Status state="idle">Paused</Status>}
+              <label className="log-filter">Show
+                <select aria-label="Log filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+                  {Object.entries(logFilters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+            </div>
           </div>
-        </div>
-        {shown.length ? <ol className="log-list" aria-label="Run events">
-          {shown.map((event) => <li key={event.id}
-            className={event.kind === "done" && event.payload.result ? "completed-log-row" : undefined}>
-            <time dateTime={event.ts}>{new Date(event.ts).toLocaleTimeString()}</time>
-            <strong>{runLabels[event.kind] ?? logLabels[event.kind] ?? event.kind.replaceAll("_", " ")}</strong>
-            <div className="log-text">{eventText(event)}</div>
-          </li>)}
-        </ol> : log.length ? <Empty title="No matching events" /> :
-          <Empty title="Waiting for events">The run log will appear here.</Empty>}
-      </Card>
+          {shown.length ? <ol className="log-list" aria-label="Run events">
+            {shown.map((event) => <li key={event.id}
+              className={event.kind === "done" && event.payload.result ? "completed-log-row" : undefined}>
+              <time dateTime={event.ts}>{new Date(event.ts).toLocaleTimeString()}</time>
+              <strong>{runLabels[event.kind] ?? logLabels[event.kind] ?? event.kind.replaceAll("_", " ")}</strong>
+              <div className="log-text">{eventText(event)}</div>
+            </li>)}
+          </ol> : log.length ? <Empty title="No matching events" /> :
+            <Empty title="Waiting for events">The run log will appear here.</Empty>}
+        </Card>
+      </div>
       <div className="stack">
         <Card className="panel energy">
           <h2>Energy</h2>
@@ -133,6 +143,34 @@ export function RunView({ id, api, data, refresh }) {
       </div>
     </div>
   </>;
+}
+
+function Conversation({ run }) {
+  return <Card className="panel conversation">
+    <h2>Conversation</h2>
+    <ol aria-label="Agent exchanges">
+      {run.conversation.map((exchange) => <li key={exchange.id}>
+        <div className="conversation-to">
+          <ConversationAgent id={exchange.senderRunId} name={exchange.senderName} current={run.id} />
+          <span aria-label="to">→</span>
+          <ConversationAgent id={exchange.receiverRunId} name={exchange.receiverName} current={run.id} />
+        </div>
+        <p className="conversation-kind muted">{exchange.mode === "task" ? "Delegated task" : "Question"}</p>
+        <p className="conversation-message">{exchange.message}</p>
+        {exchange.reply
+          ? <div className="conversation-reply">
+            <strong>Reply from {exchange.receiverName}</strong>
+            <MarkdownAnswer text={exchange.reply} label="Agent reply" />
+          </div>
+          : <p className="muted">{completedStates.has(exchange.state)
+            ? `${runLabels[exchange.state]} · No reply` : "Waiting for reply"}</p>}
+      </li>)}
+    </ol>
+  </Card>;
+}
+
+function ConversationAgent({ id, name, current }) {
+  return id === current ? <strong>{name}</strong> : <a href={`#runs/${id}`}>{name}</a>;
 }
 
 function Meter({ title, value, max, unit = "" }) {

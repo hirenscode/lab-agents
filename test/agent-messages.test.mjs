@@ -100,8 +100,15 @@ test("a question runs the opted-in receiver on the same brain and returns its an
   await f.waiting(parent.id, "done");
   assert.ok(received);
   const [message] = f.messages();
-  assert.equal(f.engine.get(1, message.child_run_id).state, "done");
-  assert.throws(() => f.engine.get(2, message.child_run_id), { code: "not_found" });
+  const exchange = {
+    id: message.id, mode: "question", senderRunId: parent.id, senderName: "Caller",
+    receiverRunId: message.child_run_id, receiverName: "Receiver",
+    message: "What time is it?", reply: "A useful answer", state: "done",
+  };
+  assert.deepEqual(f.engine.details(1, parent.id).conversation, [exchange]);
+  assert.deepEqual(f.engine.details(1, message.child_run_id).conversation, [exchange]);
+  assert.throws(() => f.engine.details(2, parent.id), { code: "not_found" });
+  assert.throws(() => f.engine.details(2, message.child_run_id), { code: "not_found" });
   assert.ok(f.engine.events(1, parent.id).some(({ kind }) => kind === "agent_reply"));
   assert.ok(f.engine.events(1, message.child_run_id).some(({ kind }) => kind === "agent_received"));
   assert.equal(message.mode, "question");
@@ -127,7 +134,11 @@ test("a delegated task waits for the receiving agent's normal approval before re
   const [message] = f.messages();
   const child = await f.waiting(message.child_run_id, "awaiting_approval");
   assert.ok(existsSync(source));
-  assert.equal(f.engine.get(1, parent.id).state, "waiting_for_agent");
+  const waiting = f.engine.details(1, parent.id);
+  assert.equal(waiting.state, "waiting_for_agent");
+  assert.equal(waiting.conversation[0].message, "Move the test file");
+  assert.equal(waiting.conversation[0].state, "awaiting_approval");
+  assert.equal(waiting.conversation[0].reply, "");
   f.engine.decide(1, child.id, child.approvals[0].id, "approved");
   await f.waiting(parent.id, "done");
   assert.equal(existsSync(source), false);
@@ -151,6 +162,7 @@ test("waiting callers resume after restart without creating another delivery", a
   await f.restart((agent, input) => agent === "Caller" ? called(agent, input) : answer("Recovered reply"));
   await f.waiting(parent.id, "done");
   assert.deepEqual(f.messages(), [before]);
+  assert.equal(f.engine.details(1, parent.id).conversation[0].reply, "Recovered reply");
   assert.ok(f.engine.events(1, parent.id).some(({ kind, payload }) => kind === "done" && payload.result === "Recovered reply"));
 });
 
@@ -165,6 +177,9 @@ test("killing a caller also cancels its active delegated run", async (t) => {
   await f.waiting(child.child_run_id, "running");
   assert.equal(f.engine.kill(1, parent.id).state, "killed");
   assert.equal(f.engine.get(1, child.child_run_id).state, "killed");
+  const [exchange] = f.engine.details(1, parent.id).conversation;
+  assert.equal(exchange.state, "killed");
+  assert.equal(exchange.reply, "");
 });
 
 test("delivery refuses agents outside the owner, unavailable recipients, and cycles", async (t) => {

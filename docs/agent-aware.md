@@ -6,6 +6,6 @@ Agents can ask other agents questions or delegate tasks within the same Lab Agen
 2. Open the sending agent. Add an **Agent Message** tool, select the receiving agent, and save.
 3. Give the sending agent a task that names the receiver, such as “Ask Forecast Agent for today's weather and summarize its reply.”
 
-The recipient gets its own run. The sender waits for it and receives the reply in the same run. Follow the links in either live log to see the other run. Stopping a sender also stops any active runs it delegated.
+The recipient gets its own run. The sender waits for it and receives the reply in the same run. Open **Conversation** on either run to read the original request and the reply. Follow the agent name to switch runs. Stopping a sender also stops any active runs it delegated.
 
 A question gives the receiving agent access to its read-only tools. A delegated task uses the recipient's configured tools and follows the usual approval flow for changes.

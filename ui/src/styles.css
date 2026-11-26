@@ -181,6 +181,15 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); margi
 .completed-answer :is(th, td) { padding: .45em .65em; text-align: start; border: 1px solid var(--line); }
 .completed-answer th { background: var(--chip-quiet-bg); }
 .completed-answer hr { border: 0; border-top: 1px solid var(--line); }
+.conversation { min-width: 0; }
+.conversation > ol { list-style: none; margin: 12px 0 0; padding: 0; }
+.conversation > ol > li { display: grid; gap: 8px; border-top: 1px solid var(--line); padding: 12px 0; overflow-wrap: anywhere; }
+.conversation > ol > li:last-child { padding-bottom: 0; }
+.conversation-to { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-weight: 650; }
+.conversation-kind { font-size: .82rem; }
+.conversation-message { white-space: pre-wrap; }
+.conversation-reply { border-inline-start: 2px solid var(--line-strong); padding-inline-start: 12px; min-width: 0; }
+.conversation-reply .completed-answer { border: 0; padding: 5px 0 0; }
 .meter { display: grid; gap: 5px; margin: 10px 0; font-size: .84rem; }
 .meter span { display: flex; justify-content: space-between; gap: 6px; }
 .meter b { font-weight: 650; }

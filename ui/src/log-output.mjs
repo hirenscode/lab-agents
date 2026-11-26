@@ -22,6 +22,13 @@ const components = {
 };
 const plugins = [remarkGfm];
 
+export const MarkdownAnswer = memo(function MarkdownAnswer({ text, label, truncated = false }) {
+  return createElement("section", { className: "completed-answer", "aria-label": label },
+    createElement(Markdown, { skipHtml: true, remarkPlugins: plugins, components }, text),
+    truncated && createElement("p", { className: "muted" }, "Response truncated."),
+  );
+});
+
 export const LogOutput = memo(function LogOutput({ event }) {
   const { kind, payload } = event;
   if (kind === "delta") {
@@ -29,8 +36,7 @@ export const LogOutput = memo(function LogOutput({ event }) {
   }
   if (kind !== "done" || !payload.result) return null;
 
-  return createElement("section", { className: "completed-answer", "aria-label": "Completed answer" },
-    createElement(Markdown, { skipHtml: true, remarkPlugins: plugins, components }, payload.result),
-    payload.truncated && createElement("p", { className: "muted" }, "Response truncated."),
-  );
+  return createElement(MarkdownAnswer, {
+    text: payload.result, label: "Completed answer", truncated: payload.truncated,
+  });
 });

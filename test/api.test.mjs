@@ -76,6 +76,8 @@ test("API isolates tools, agents, runs and kills, and checks CSRF on all mutatio
   const spawned = await app.inject({ method: "POST", url: `/api/agents/${id}/runs`, headers: owner });
   assert.equal(spawned.statusCode, 201, spawned.body);
   const run = spawned.json().id;
+  assert.equal((await app.inject({ url: `/api/runs/${run}`, headers: other })).statusCode, 404);
+  assert.deepEqual((await app.inject({ url: `/api/runs/${run}`, headers: owner })).json().conversation, []);
   assert.equal((await app.inject({ url: `/api/runs/${run}/events`, headers: other })).statusCode, 404);
   assert.equal((await app.inject({ method: "POST", url: `/api/runs/${run}/kill`, headers: other })).statusCode, 404);
   assert.equal((await app.inject({ method: "POST", url: `/api/runs/${run}/kill`, headers: owner })).json().state, "killed");

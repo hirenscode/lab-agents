@@ -367,6 +367,9 @@ export function createRunEngine(database, {
       await Promise.all(tasks.map(({ promise }) => promise));
     },
     resumeWaiting, get,
+    details(userId, id) {
+      return { ...get(userId, id), conversation: messages.conversation(userId, id) };
+    },
     list(userId, agentId) {
       const rows = agentId === undefined
         ? database.prepare("SELECT id FROM runs WHERE owner_id=? ORDER BY id DESC LIMIT 100").all(userId)
