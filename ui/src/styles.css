@@ -252,3 +252,42 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); margi
 .chat-message .completed-answer { margin-top: 8px; }
 .chat-composer { display: grid; gap: 8px; margin-top: 12px; }
 .chat-composer .button { justify-self: end; }
+
+.hierarchy-scroll { overflow-x: auto; padding: 20px; }
+.hierarchy-tree { width: max-content; min-width: 100%; }
+.hierarchy-branch, .hierarchy-connector { display: flex; flex-direction: column; align-items: center; }
+.hierarchy-node {
+  display: grid; gap: 4px; text-align: center; overflow-wrap: anywhere;
+  width: 178px; padding: 12px 9px; border: 1px solid var(--line-strong); border-radius: 9px;
+  background: var(--surface-2);
+}
+.hierarchy-tree > .hierarchy-branch > .hierarchy-node { border-color: var(--accent); background: var(--accent-soft); }
+.hierarchy-node small { color: var(--muted); }
+.hierarchy-children {
+  display: flex; justify-content: center; align-items: flex-start; position: relative;
+  margin: 0; padding: 16px 0 0; list-style: none;
+}
+.hierarchy-children::before, .hierarchy-child::before, .hierarchy-child::after { content: ""; position: absolute; }
+.hierarchy-children::before { inset: 0 auto auto 50%; height: 16px; border-left: 1px solid var(--line-strong); }
+.hierarchy-child { position: relative; padding: 0 8px; }
+.hierarchy-child::before, .hierarchy-child::after { top: 0; width: 50%; border-top: 1px solid var(--line-strong); }
+.hierarchy-child::before { left: 0; }
+.hierarchy-child::after { right: 0; }
+.hierarchy-child:first-child::before, .hierarchy-child:last-child::after { display: none; }
+.hierarchy-connector::before {
+  content: ""; display: block; height: 12px; border-left: 1px solid var(--line-strong);
+}
+.hierarchy-edge-label {
+  max-width: 172px; text-align: center; overflow-wrap: anywhere;
+  padding: 2px 5px; font-size: var(--font-size-xs); color: var(--muted);
+}
+.hierarchy-arrow { display: block; position: relative; height: 12px; border-left: 1px solid var(--accent); }
+.hierarchy-arrow::after {
+  content: ""; position: absolute; width: 6px; height: 6px; bottom: 2px; left: -3px;
+  transform: rotate(45deg); border: solid var(--accent); border-width: 0 1px 1px 0;
+}
+.route-disabled .hierarchy-arrow { border-left-color: var(--muted); border-left-style: dashed; }
+.route-disabled .hierarchy-arrow::after { border-color: var(--muted); }
+.hierarchy-standalone { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 0; padding: 0; list-style: none; }
+.message-history { list-style: none; margin: 0; padding: 0; }
+.message-history .list-row { padding-inline: 0; }

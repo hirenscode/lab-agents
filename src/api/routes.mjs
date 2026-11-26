@@ -106,6 +106,7 @@ export function installApi(app, services, config, now) {
     route("POST", "/skills/:id/restore", (req, _reply, { database, user }) =>
       createSkillStore(database).setArchived(user.id, identifier(req.params.id), false));
 
+    route("GET", "/agent-messages/recent", (_req, _reply, { engine, user }) => engine.recentMessages(user.id));
     route("GET", "/agents", (_req, _reply, { agents, user }) => agents.list(user.id));
     route("POST", "/presets/duplicate-finder", (req, reply, { database, user, tools, agents }) => {
       const scope = req.body?.scope;

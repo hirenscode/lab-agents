@@ -203,3 +203,42 @@ test("owners can share and revise a skill across their agents, and archive or re
   assert.deepEqual((await ask(owner, "PUT", alphaRoute, { ...agent, skillIds: [] })).json().skillIds, []);
   assert.deepEqual((await ask(owner, "GET", `/api/agents/${beta.id}`)).json().skillIds, [skill.id]);
 });
+
+test("recent agent messages expose only the signed-in owner's latest exchanges and run links", async (t) => {
+  const { app, dir } = appFixture(t, await fakeDsm(t));
+  const owner = await login(app, "owner");
+  const other = await login(app, "other");
+  const database = openDatabase(initializeDataDirectory(dir));
+  const addAgent = database.prepare("INSERT INTO agents(owner_id,name,created_at) VALUES(?,?,'2026-11-26')");
+  const addRun = database.prepare(`
+    INSERT INTO runs(agent_id,owner_id,state,task,created_at) VALUES(?,?,'done','fixture private body',?)
+  `);
+  const workflow = database.prepare("INSERT INTO agent_message_workflows VALUES(?,0,0)");
+  const exchange = database.prepare(`
+    INSERT INTO agent_messages(owner_id,root_run_id,parent_run_id,child_run_id,mode,input_web)
+    VALUES(?,?,?,?,'question',0)
+  `);
+  function addExchanges(username, names, count) {
+    const { id } = database.prepare("SELECT id FROM users WHERE dsm_username=?").get(username);
+    const [source, target] = names.map((name) => Number(addAgent.run(id, name).lastInsertRowid));
+    const rows = [];
+    for (let index = 0; index < count; index++) {
+      const sentAt = new Date(Date.UTC(2026, 10, 26, 0, index)).toISOString();
+      const senderRunId = Number(addRun.run(source, id, sentAt).lastInsertRowid);
+      const receiverRunId = Number(addRun.run(target, id, sentAt).lastInsertRowid);
+      workflow.run(senderRunId);
+      const messageId = Number(exchange.run(id, senderRunId, senderRunId, receiverRunId).lastInsertRowid);
+      rows.push({ id: messageId, senderId: source, senderName: names[0], receiverId: target, receiverName: names[1],
+        senderRunId, receiverRunId, sentAt, state: "done", mode: "question" });
+    }
+    return rows.reverse().slice(0, 40);
+  }
+  try {
+    const ownRows = addExchanges("owner", ["Assistant", "MarketWatcher"], 42);
+    const otherRows = addExchanges("other", ["Other assistant", "Other worker"], 2);
+    const url = "/api/agent-messages/recent";
+    assert.equal((await app.inject(url)).statusCode, 401);
+    assert.deepEqual((await app.inject({ url, headers: owner })).json(), ownRows);
+    assert.deepEqual((await app.inject({ url, headers: other })).json(), otherRows);
+  } finally { database.close(); }
+});

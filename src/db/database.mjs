@@ -11,6 +11,7 @@ const migrations = [
   new URL("./migrations/006-agent-awareness.sql", import.meta.url),
   new URL("./migrations/007-agent-chat.sql", import.meta.url),
   new URL("./migrations/008-skills.sql", import.meta.url),
+  new URL("./migrations/009-agent-message-history.sql", import.meta.url),
 ];
 export const SCHEMA_VERSION = migrations.length;
 

@@ -408,6 +408,7 @@ export function createRunEngine(database, {
       await Promise.all(tasks.map(({ promise }) => promise));
     },
     resumeWaiting, get,
+    recentMessages: (userId) => messages.recent(userId),
     details(userId, id) {
       const run = get(userId, id);
       const skills = (JSON.parse(read(id).resume_json).skills ?? []).map(({ id, name, revision }) => ({ id, name, revision }));

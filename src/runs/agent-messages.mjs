@@ -54,6 +54,15 @@ export function createAgentMessages(database) {
     WHERE m.owner_id=? AND (m.parent_run_id=? OR m.child_run_id=?)
     ORDER BY m.id
   `);
+  const recent = database.prepare(`
+    SELECT m.id, m.mode, p.id AS senderRunId, sender.id AS senderId, sender.name AS senderName,
+      r.id AS receiverRunId, receiver.id AS receiverId, receiver.name AS receiverName,
+      r.created_at AS sentAt, r.state
+    FROM agent_messages m
+      JOIN runs p ON p.id=m.parent_run_id JOIN agents sender ON sender.id=p.agent_id
+      JOIN runs r ON r.id=m.child_run_id JOIN agents receiver ON receiver.id=r.agent_id
+    WHERE m.owner_id=? ORDER BY m.id DESC LIMIT 40
+  `);
   const childState = database.prepare(`
     SELECT r.state FROM agent_messages m JOIN runs r ON r.id=m.child_run_id
     WHERE m.id=? AND m.parent_run_id=?
@@ -104,6 +113,7 @@ export function createAgentMessages(database) {
 
   return {
     incoming: (childRunId) => byChild.get(childRunId),
+    recent: (ownerId) => recent.all(ownerId),
     conversation(ownerId, runId) {
       return exchanges.all(ownerId, runId, runId).map(({ resume_json, ...exchange }) => ({
         ...exchange,

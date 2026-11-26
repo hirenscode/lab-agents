@@ -3,8 +3,7 @@ import { Button, Card, Empty, ErrorText, Field, Heading, Status } from "./common
 import { activeStates, agentAwareTrigger, latestRun, localZone, makeTrigger, triggerLabel, zones } from "./model.mjs";
 import { ToolLibrary } from "./Tools.jsx";
 
-export function Agents({ api, data, refresh, go, act }) {
-  const [preset, setPreset] = useState(false);
+export function DuplicateFinderPreset({ api, data, refresh, go }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const writable = data.mounts.filter(({ mode }) => mode === "write");
@@ -23,11 +22,9 @@ export function Agents({ api, data, refresh, go, act }) {
     finally { setBusy(false); }
   }
   return <>
-    <Heading title="Agents" description="Create, run, and stop agents that work on your NAS."
-      action={<><Button onClick={() => setPreset(!preset)}>Duplicate Finder</Button>
-        <Button variant="primary" onClick={() => go("agents/new")}><span aria-hidden="true">＋</span> New agent</Button></>} />
-    {preset && <Card className="panel preset"><form className="stack" onSubmit={createPreset}>
-      <h2>Set up Duplicate Finder</h2><p>The preset scans a share and asks you to approve each quarantine move.</p>
+    <Heading title="Duplicate Finder" back={{ href: "#agents/new", label: "New agent" }}
+      description="Scan a NAS share and review duplicate files before moving them to quarantine." />
+    <Card className="panel preset"><form className="stack" onSubmit={createPreset}>
       <ErrorText message={error} />
       <div className="form-grid">
         <Field label="Writable share"><select name="mountId" required><option value="">Select a share</option>
@@ -35,9 +32,17 @@ export function Agents({ api, data, refresh, go, act }) {
         <Field label="Folder within share"><input name="folder" placeholder="Share root" /></Field>
       </div>
       {!writable.length && <p className="notice">Configure a writable tool mount to use Duplicate Finder.</p>}
-      <div className="actions"><Button onClick={() => setPreset(false)}>Cancel</Button>
+      <div className="actions"><Button onClick={() => go("agents/new")}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={busy || !writable.length}>Create preset</Button></div>
-    </form></Card>}
+    </form></Card>
+  </>;
+}
+
+export function Agents({ api, data, refresh, go, act }) {
+  return <>
+    <Heading title="Agents" description="Create, run, and stop agents that work on your NAS."
+      action={<><Button onClick={() => go("agents/hierarchy")}>Hierarchy</Button>
+        <Button variant="primary" onClick={() => go("agents/new")}><span aria-hidden="true">＋</span> New agent</Button></>} />
     <Card className="agents-card">
       {!data.agents.length ? <Empty title="No agents yet" action={<Button variant="primary" onClick={() => go("agents/new")}>Create your first agent</Button>}>
         Choose a brain, add tools, and decide when it should run.
@@ -184,8 +189,9 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
   return <section className="editor">
     <Heading title={agent ? "Edit " + agent.name : "New agent"} back={{ href: "#agents", label: "Agents" }}
       description="Choose a brain, decide when it should run, and add the tools it needs."
-      action={agent && <><Button onClick={() => go(`agents/${agent.id}/files`)}>Agent files</Button>
-        <Button onClick={() => go(`agents/${agent.id}/history`)}>Run history</Button></>} />
+      action={agent ? <><Button onClick={() => go(`agents/${agent.id}/files`)}>Agent files</Button>
+        <Button onClick={() => go(`agents/${agent.id}/history`)}>Run history</Button></>
+        : <a href="#agents/presets/duplicate-finder">Duplicate Finder preset</a>} />
     <ErrorText message={error} />
     <form className="editor-stack" onSubmit={save}>
       <Card className="panel">

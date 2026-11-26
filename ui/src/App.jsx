@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createApi } from "./api.mjs";
 import { AgentChat } from "./Chat.jsx";
-import { AgentEditor, AgentHistory, Agents } from "./Agents.jsx";
+import { AgentHierarchy } from "./Hierarchy.jsx";
+import { AgentEditor, AgentHistory, Agents, DuplicateFinderPreset } from "./Agents.jsx";
 import { Button, Card, ErrorText, Field, Heading, Status } from "./common.jsx";
 import { ConfigProvider } from "./hexagon/utils/ConfigProvider.jsx";
 import { RunView } from "./Run.jsx";
@@ -120,6 +121,8 @@ function Console({ session, onLogout, theme, switchTheme }) {
     else if (section === "tools") view = <ToolLibrary {...common} />;
     else if (section === "brains") view = <Brains {...common} user={session.user} />;
     else if (section === "runs" && /^\d+$/.test(selection ?? "")) view = <RunView key={selection} id={selection} {...common} />;
+    else if (section === "agents" && selection === "hierarchy") view = <AgentHierarchy {...common} />;
+    else if (section === "agents" && selection === "presets" && subview === "duplicate-finder") view = <DuplicateFinderPreset {...common} />;
     else if (section === "agents" && selection === "new") view = <AgentEditor key="new" {...common} />;
     else if (section === "agents" && agent && subview === "edit") view = <AgentEditor key={agent.id} agent={agent} {...common} />;
     else if (section === "agents" && agent && subview === "files") view = <AgentFiles key={agent.id} agent={agent} api={api} />;
