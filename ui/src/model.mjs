@@ -1,8 +1,8 @@
-export const activeStates = new Set(["queued", "running", "waiting_for_brain", "awaiting_approval"]);
+export const activeStates = new Set(["queued", "running", "waiting_for_brain", "waiting_for_agent", "awaiting_approval"]);
 export const completedStates = new Set(["done", "failed", "killed"]);
 
 export const runLabels = {
-  queued: "Queued", running: "Running", waiting_for_brain: "Waiting for brain", awaiting_approval: "Needs approval",
+  queued: "Queued", running: "Running", waiting_for_brain: "Waiting for brain", waiting_for_agent: "Waiting for agent", awaiting_approval: "Needs approval",
   done: "Complete", failed: "Failed", killed: "Killed", scheduled: "Scheduled", idle: "Idle",
 };
 
@@ -14,6 +14,7 @@ export const typeInfo = {
   web_fetch: ["Web Fetch", "Web", "Reads pages on the hostnames you allow."],
   dup_finder: ["Duplicate Finder", "Files", "Finds byte-identical files and reports scan progress."],
   file_mover: ["File Mover", "Files", "Proposes a move to quarantine for your approval."],
+  agent_message: ["Agent Message", "System", "Ask another agent a question or delegate a task and receive its reply."],
   history_search: ["History Search", "System", "Finds entries in the agent's own run history."],
   personality_proposal: ["Personality Proposal", "System", "Proposes an edit to the agent's personality files."],
 };
@@ -26,8 +27,13 @@ export function latestRun(runs, agentId) {
   return own.find((run) => activeStates.has(run.state)) ?? own[0];
 }
 
+export function agentAwareTrigger(triggers = []) {
+  return triggers.find(({ kind }) => kind === "agent_aware");
+}
+
 export function triggerLabel(trigger) {
   if (!trigger || !trigger.enabled || trigger.kind === "manual") return "Manual only";
+  if (trigger.kind === "agent_aware") return "Agent Aware";
   const spec = trigger.spec;
   if (trigger.kind === "once") return formatDate(spec.at);
   if (trigger.kind === "interval") return `Every ${spec.minutes} min`;

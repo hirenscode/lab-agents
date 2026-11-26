@@ -8,35 +8,46 @@ const migrations = [
   new URL("./migrations/003-auth.sql", import.meta.url),
   new URL("./migrations/004-triggers.sql", import.meta.url),
   new URL("./migrations/005-duplicate-hashes.sql", import.meta.url),
+  new URL("./migrations/006-agent-awareness.sql", import.meta.url),
 ];
 export const SCHEMA_VERSION = migrations.length;
 
 function migrate(database, now) {
   // Reserve the write lock before reading migration history so concurrent starts
   // cannot both decide to apply the same migration.
-  database.exec("BEGIN IMMEDIATE");
+  // The constraint-table rebuild copies rows while the original table names
+  // are briefly absent. Validate every reference before committing a migration.
+  database.exec("PRAGMA foreign_keys = OFF");
   try {
-    database.exec(`
-      CREATE TABLE IF NOT EXISTS schema_version (
-        version INTEGER PRIMARY KEY,
-        applied_at TEXT NOT NULL
-      ) STRICT
-    `);
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS schema_version (
+          version INTEGER PRIMARY KEY,
+          applied_at TEXT NOT NULL
+        ) STRICT
+      `);
 
-    const applied = database.prepare("SELECT version FROM schema_version ORDER BY version").all();
-    if (applied.length > migrations.length || applied.some(({ version }, index) => version !== index + 1)) {
-      throw new MigrationError("Unsupported schema_version history");
-    }
+      const applied = database.prepare("SELECT version FROM schema_version ORDER BY version").all();
+      if (applied.length > migrations.length || applied.some(({ version }, index) => version !== index + 1)) {
+        throw new MigrationError("Unsupported schema_version history");
+      }
 
-    const record = database.prepare("INSERT INTO schema_version (version, applied_at) VALUES (?, ?)");
-    for (let index = applied.length; index < migrations.length; index++) {
-      database.exec(readFileSync(migrations[index], "utf8"));
-      record.run(index + 1, now().toISOString());
+      const record = database.prepare("INSERT INTO schema_version (version, applied_at) VALUES (?, ?)");
+      for (let index = applied.length; index < migrations.length; index++) {
+        database.exec(readFileSync(migrations[index], "utf8"));
+        record.run(index + 1, now().toISOString());
+      }
+      if (applied.length < migrations.length && database.prepare("PRAGMA foreign_key_check").get()) {
+        throw new MigrationError("A migration left invalid database references");
+      }
+      database.exec("COMMIT");
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
     }
-    database.exec("COMMIT");
-  } catch (error) {
-    database.exec("ROLLBACK");
-    throw error;
+  } finally {
+    database.exec("PRAGMA foreign_keys = ON");
   }
 }
 

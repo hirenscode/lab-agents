@@ -1,6 +1,7 @@
 import { BrainError } from "../brains/ollama.mjs";
 import { SafetyError } from "../errors.mjs";
 import { streamRunEvents } from "../runs/sse.mjs";
+import { receivingAgent } from "../runs/agent-messages.mjs";
 import { createAgentStore, identifier } from "./agents.mjs";
 
 const failures = {
@@ -68,6 +69,7 @@ export function installApi(app, services, config, now) {
         }));
     route("POST", "/tools", (req, reply, { database, user, tools }) => {
       const saved = tools.instance(req.body);
+      if (saved.type === "agent_message") receivingAgent(database, user.id, saved.scope.agentId);
       const result = database.prepare("INSERT INTO tool_instances(owner_id,type,name,scope_json,permission,created_at) VALUES(?,?,?,?,?,?)")
         .run(user.id, saved.type, saved.name, JSON.stringify(saved.scope), saved.permission, now().toISOString());
       return reply.code(201).send({ id: Number(result.lastInsertRowid), ...saved });
@@ -76,6 +78,7 @@ export function installApi(app, services, config, now) {
       const id = identifier(req.params.id);
       const old = ownedTool(database, user.id, id);
       const saved = tools.instance({ ...(req.body ?? {}), type: old.type, permission: old.permission });
+      if (saved.type === "agent_message") receivingAgent(database, user.id, saved.scope.agentId);
       database.prepare("UPDATE tool_instances SET name=?,scope_json=? WHERE id=? AND owner_id=?")
         .run(saved.name, JSON.stringify(saved.scope), id, user.id);
       return { id, ...saved };

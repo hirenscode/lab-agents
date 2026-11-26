@@ -1,17 +1,18 @@
 import React, { useState } from "react";
 import { Button, Card, Empty, ErrorText, Field, Heading, Status } from "./common.jsx";
-import { typeInfo } from "./model.mjs";
+import { agentAwareTrigger, typeInfo } from "./model.mjs";
 
 function typeLabel(id) {
   return typeInfo[id] ?? [id, "System", ""];
 }
 
-export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack, edit }) {
+export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack, edit, sourceAgentId }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [setup, setSetup] = useState(edit ? { type: data.types.find(({ id }) => id === edit.type), tool: edit } : null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const recipients = data.agents.filter(({ id }) => id !== sourceAgentId && agentAwareTrigger(data.triggers[id])?.enabled);
   const types = data.types.filter(({ id }) => {
     const [name, group, description] = typeLabel(id);
     return (category === "All" || group === category) && (name + " " + description).toLowerCase().includes(query.toLowerCase());
@@ -42,7 +43,7 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
       description={setup ? typeLabel(setup.type.id)[2] : "Choose a tool type or reuse a saved setup."}
       action={onBack && <Button onClick={onBack}>Back to agent</Button>} />
     <ErrorText message={error} />
-    {setup ? <ToolSetup key={setup.tool?.id ?? setup.type.id} {...setup} mounts={data.mounts} busy={busy}
+    {setup ? <ToolSetup key={setup.tool?.id ?? setup.type.id} {...setup} mounts={data.mounts} recipients={recipients} busy={busy}
       onSubmit={(name, scope) => save(setup.type, name, scope, setup.tool)} onCancel={() => { setError(""); setSetup(null); }} /> : <>
       <div className="toolbar">
         <label className="search"><span className="visually-hidden">Search tools</span>
@@ -60,10 +61,10 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
         return <Card key={type.id} className="tool-card">
           <div className="card-top"><span className="tool-icon" aria-hidden="true">{group === "Files" ? "▤" : group === "Web" ? "◎" : "◈"}</span>
             <Status state={type.permission === "propose" ? "awaiting_approval" : "idle"}>
-              {type.permission === "propose" ? "Needs approval" : "Read only"}
+              {type.id === "agent_message" ? "Agent communication" : type.permission === "propose" ? "Needs approval" : "Read only"}
             </Status></div>
           <h3>{label}</h3><p>{description}</p>
-          <div className="tool-footer"><small>{type.id === "weather" ? "Open-Meteo only" : config ? group === "Web" ? "Allowed hostnames" : "Allowed folder" : "Static"}</small>
+          <div className="tool-footer"><small>{type.id === "agent_message" ? "One receiving agent" : type.id === "weather" ? "Open-Meteo only" : config ? group === "Web" ? "Allowed hostnames" : "Allowed folder" : "Static"}</small>
             <Button disabled={busy || attached} onClick={() => start(type)}>{attached ? "Added" : config ? "Set up" : onUse ? "Add to agent" : "Save setup"}</Button></div>
         </Card>;
       })}</div> : <Card><Empty title="No matching tool types">Try a different search or category.</Empty></Card>}
@@ -82,7 +83,7 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
   </section>;
 }
 
-function ToolSetup({ type, tool, mounts, busy, onSubmit, onCancel }) {
+function ToolSetup({ type, tool, mounts, recipients, busy, onSubmit, onCancel }) {
   const [name, setName] = useState(tool?.name ?? typeLabel(type.id)[0]);
   const [scope, setScope] = useState(tool?.scope ?? {});
   const properties = type.scopeSchema.properties;
@@ -96,6 +97,7 @@ function ToolSetup({ type, tool, mounts, busy, onSubmit, onCancel }) {
       updated.mountId = data.get("mountId");
       updated.folder = data.get("folder");
     }
+    if (properties.agentId) updated.agentId = Number(data.get("agentId"));
     if (properties.allowedDomains) updated.allowedDomains = data.get("domains").split(/[\n,]+/).map((item) => item.trim()).filter(Boolean);
     onSubmit(name, updated);
   }
@@ -110,6 +112,13 @@ function ToolSetup({ type, tool, mounts, busy, onSubmit, onCancel }) {
           <Field label="Folder within share" hint="Leave blank to use the share root."><input name="folder" defaultValue={scope.folder ?? ""} placeholder="family/photos" /></Field>
         </div>
         {!choices.length && <p className="notice">A suitable mounted share is required. Configure tool mounts in Docker before using this tool.</p>}
+      </>}
+      {properties.agentId && <>
+        <Field label="Receiving agent"><select name="agentId" required defaultValue={scope.agentId ?? ""}>
+          <option value="">Select an Agent Aware agent</option>
+          {recipients.map(({ id, name: label }) => <option key={id} value={id}>{label}</option>)}
+        </select></Field>
+        {!recipients.length && <p className="notice">Enable Agent Aware on the receiving agent first.</p>}
       </>}
       {properties.allowedDomains && <Field label="Allowed hostnames" hint="Enter one exact hostname per line.">
         <textarea name="domains" rows="4" required defaultValue={scope.allowedDomains?.join("\n")} placeholder="example.com" />

@@ -117,6 +117,19 @@ export function createToolRegistry({ pathGuard, dataDir, fetchAllowed = createUr
       },
     },
     {
+      id: "agent_message", permission: "read",
+      scopeSchema: object({ agentId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } }),
+      argsSchema: object({
+        mode: { type: "string", enum: ["question", "task"], description: "Ask a question or delegate a task." },
+        message: { type: "string", minLength: 1, maxLength: 2000, description: "Send the question or task to the configured agent." },
+      }, ["message"]),
+      describe: (scope) => `Ask or delegate to the configured agent (agent #${scope.agentId}) and receive its reply.`,
+      run({ mode = "question", message }, { scope }) {
+        if (!message.trim()) throw invalid("Enter a message for the receiving agent");
+        return { agentMessage: { agentId: scope.agentId, mode, message: message.trim() } };
+      },
+    },
+    {
       id: "history_search", permission: "read", scopeSchema: object(), argsSchema: object({ query: string }),
       describe: () => "Find recent entries from this agent's read-only run history.",
       run({ query }, { agentId }) {
@@ -157,7 +170,9 @@ export function createToolRegistry({ pathGuard, dataDir, fetchAllowed = createUr
     definition(config) {
       const saved = instance(config);
       return { type: "function", function: {
-        name: `tool_${config.id}`, description: saved.description, parameters: byId.get(saved.type).argsSchema,
+        name: `tool_${config.id}`,
+        description: saved.type === "agent_message" ? saved.name + ". " + saved.description : saved.description,
+        parameters: byId.get(saved.type).argsSchema,
       } };
     },
     async run(config, args, ctx = {}, callerSignal) {
@@ -174,10 +189,17 @@ export function createToolRegistry({ pathGuard, dataDir, fetchAllowed = createUr
   };
 }
 
+export function toolCapabilities(instances) {
+  return {
+    web: instances.some(({ type }) => webTools.has(type)),
+    files: instances.some(({ permission, type }) => permission !== "read" && type !== "personality_proposal"),
+  };
+}
+
 export function assertToolMix(instances) {
   if (instances.length > 8) throw invalid("An agent can use at most eight tools");
-  if (instances.some(({ type }) => webTools.has(type))
-      && instances.some(({ permission, type }) => permission !== "read" && type !== "personality_proposal")) {
+  const { web, files } = toolCapabilities(instances);
+  if (web && files) {
     throw invalid("An agent cannot combine web access with file-changing tools");
   }
 }

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Button, Card, Empty, ErrorText, Field, Heading, Status } from "./common.jsx";
-import { activeStates, latestRun, localZone, makeTrigger, triggerLabel, zones } from "./model.mjs";
+import { activeStates, agentAwareTrigger, latestRun, localZone, makeTrigger, triggerLabel, zones } from "./model.mjs";
 import { ToolLibrary } from "./Tools.jsx";
 
 export function Agents({ api, data, refresh, go, act }) {
@@ -46,14 +46,18 @@ export function Agents({ api, data, refresh, go, act }) {
       </tr></thead><tbody>{data.agents.map((agent) => {
         const run = latestRun(data.runs, agent.id);
         const active = activeStates.has(run?.state);
-        const trigger = data.triggers[agent.id]?.find(({ enabled }) => enabled) ?? data.triggers[agent.id]?.[0];
-        const state = active ? run.state : trigger?.enabled && trigger.kind !== "manual" ? "scheduled" : "idle";
+        const triggers = data.triggers[agent.id] ?? [];
+        const awareness = agentAwareTrigger(triggers);
+        const trigger = triggers.find(({ enabled, kind }) => enabled && kind !== "agent_aware");
+        const scheduled = trigger && trigger.kind !== "manual";
+        const state = active ? run.state : scheduled ? "scheduled" : "idle";
         return <tr key={agent.id}>
           <td data-label="Agent"><a className="agent-name" href={`#agents/${agent.id}/edit`}>{agent.name}</a>
             {agent.config.description && <p className="cell-caption">{agent.config.description}</p>}</td>
           <td data-label="Status"><Status state={state} />
             {!!run?.queuePosition && <small className="cell-caption">Queue position {run.queuePosition}</small>}</td>
-          <td data-label="Trigger">{triggerLabel(trigger)}</td>
+          <td data-label="Trigger">{triggerLabel(!scheduled && awareness?.enabled ? awareness : trigger)}
+            {scheduled && awareness?.enabled && <small className="cell-caption">Agent Aware</small>}</td>
           <td data-label="Tools" className="muted">{agent.tools.map(({ name }) => name).join(", ") || "None"}</td>
           <td data-label="Actions"><div className="row-actions">
             {run && <a href={`#runs/${run.id}`}>Run log</a>}
@@ -85,7 +89,9 @@ function dateInput(value) {
 }
 
 export function AgentEditor({ agent, data, api, refresh, go }) {
-  const trigger = agent && data.triggers[agent.id]?.[0];
+  const triggers = data.triggers[agent?.id] ?? [];
+  const trigger = triggers.find(({ kind }) => kind !== "agent_aware");
+  const awareness = agentAwareTrigger(triggers);
   const [form, setForm] = useState(() => ({
     name: agent?.name ?? "", description: agent?.config.description ?? "", task: agent?.config.task ?? "",
     brainId: agent?.brain_pref ?? "", model: agent?.config.model ?? "", ifUnavailable: agent?.config.ifUnavailable ?? "fallback",
@@ -95,13 +101,14 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
     time: trigger?.spec.time ?? "02:00", timeZone: trigger?.spec.timeZone ?? localZone,
     days: trigger?.spec.days ?? [0, 1, 2, 3, 4, 5, 6], mountId: trigger?.spec.mountId ?? "",
     folder: trigger?.spec.folder ?? "", catchUp: trigger?.spec.catchUp ?? "run_once",
-    soul: "", avatar: "",
+    aware: awareness?.enabled ?? false, awareMode: awareness?.spec.mode ?? "both", soul: "", avatar: "",
   }));
   const [toolPanel, setToolPanel] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [savedId, setSavedId] = useState(agent?.id);
   const [savedTrigger, setSavedTrigger] = useState(trigger?.id);
+  const [savedAwareness, setSavedAwareness] = useState(awareness);
   const [triggerDirty, setTriggerDirty] = useState(false);
   const set = (key, value) => {
     if (triggerFields.has(key)) setTriggerDirty(true);
@@ -128,6 +135,13 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
         });
         setSavedTrigger(savedSchedule.id);
         setTriggerDirty(false);
+      }
+      if (form.aware !== (savedAwareness?.enabled ?? false) || (form.aware && form.awareMode !== savedAwareness?.spec.mode)) {
+        const updated = await api(`/agents/${saved.id}/triggers${savedAwareness ? "/" + savedAwareness.id : ""}`, {
+          method: savedAwareness ? "PUT" : "POST",
+          body: { kind: "agent_aware", enabled: form.aware, spec: { mode: form.awareMode } },
+        });
+        setSavedAwareness(updated);
       }
       for (const file of ["soul", "avatar"]) {
         if (!form[file].trim()) continue;
@@ -157,7 +171,7 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
     catch (error) { setError(error.message); } finally { setBusy(false); }
   }
   if (toolPanel) return <ToolLibrary api={api} data={data} refresh={refresh} selection={form.toolIds}
-    edit={toolPanel === true ? null : toolPanel} onUse={useTool} onBack={() => setToolPanel(null)} />;
+    edit={toolPanel === true ? null : toolPanel} sourceAgentId={savedId} onUse={useTool} onBack={() => setToolPanel(null)} />;
 
   return <section className="editor">
     <Heading title={agent ? "Edit " + agent.name : "New agent"} back={{ href: "#agents", label: "Agents" }}
@@ -213,6 +227,17 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
           </select></Field>
           {form.trigger !== "manual" && <Field label="Missed occurrences"><select value={form.catchUp} onChange={(e) => set("catchUp", e.target.value)}>
             <option value="run_once">Run once on return</option><option value="skip">Skip missed runs</option></select></Field>}
+        </div>
+        <div className="agent-awareness stack">
+          <label className="checkbox"><input type="checkbox" checked={form.aware} onChange={(e) => set("aware", e.target.checked)} /> Agent Aware</label>
+          {form.aware && <Field label="Accept messages"
+            hint="Agents you own can contact this agent with an Agent Message tool.">
+            <select value={form.awareMode} onChange={(e) => set("awareMode", e.target.value)}>
+              <option value="both">Questions and delegated tasks</option>
+              <option value="question">Questions only</option>
+              <option value="task">Delegated tasks only</option>
+            </select>
+          </Field>}
         </div>
       </Card>
       <Card className="panel">

@@ -4,13 +4,18 @@ import { agentWithTools } from "../runs/engine.mjs";
 import { ignoredDirectories } from "../tools/files.mjs";
 import { nextSchedule, scheduleFormatter } from "./schedule.mjs";
 
-const kinds = ["manual", "once", "interval", "schedule", "file_appears"];
+const kinds = ["manual", "once", "interval", "schedule", "file_appears", "agent_aware"];
 const bad = (message) => { throw new SafetyError("invalid_trigger", message); };
 const day = [0, 1, 2, 3, 4, 5, 6];
 const iso = (ms) => new Date(ms).toISOString();
 
 function specFor(kind, raw, pathGuard) {
   if (!kinds.includes(kind) || !raw || typeof raw !== "object") bad("Select a trigger and enter its settings");
+  if (kind === "agent_aware") {
+    const mode = raw.mode ?? "both";
+    if (!["question", "task", "both"].includes(mode)) bad("Choose which kinds of agent messages to accept");
+    return { mode };
+  }
   const catchUp = raw.catchUp ?? "run_once";
   if (!["run_once", "skip"].includes(catchUp)) bad("Select a catch-up policy");
   switch (kind) {
@@ -63,6 +68,10 @@ export function createTriggerService(database, {
     const { kind, enabled = true } = input ?? {};
     if (typeof enabled !== "boolean") bad("Select whether the trigger is enabled");
     const spec = specFor(kind, input.spec ?? {}, pathGuard);
+    if (kind === "agent_aware") {
+      const existing = database.prepare("SELECT id FROM triggers WHERE agent_id=? AND kind='agent_aware'").get(agentId);
+      if (existing && existing.id !== id) bad("Agent Aware is already configured for this agent");
+    }
     const current = now().getTime();
     let next = null;
     if (kind === "once") next = spec.at;

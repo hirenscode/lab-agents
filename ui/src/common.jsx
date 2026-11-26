@@ -25,7 +25,7 @@ export function Card({ children, className = "", ...props }) {
   }}>{children}</HexCard>;
 }
 
-const tones = { running: "green", done: "green", online: "green", queued: "violet", waiting_for_brain: "amber",
+const tones = { running: "green", done: "green", online: "green", queued: "violet", waiting_for_brain: "amber", waiting_for_agent: "amber",
   awaiting_approval: "amber", scheduled: "blue", failed: "red", killed: "red" };
 
 export function Status({ state, children }) {

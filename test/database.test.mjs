@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -31,7 +31,7 @@ test("migration creates the data layout and survives restart without reapplying"
   const database = openDatabase(path, clock.now);
   try {
     assert.deepEqual(tables(database), [
-      "agent_tools", "agents", "approvals", "audit_log", "brains", "duplicate_hashes", "local_admins", "run_events",
+      "agent_message_workflows", "agent_messages", "agent_tools", "agents", "approvals", "audit_log", "brains", "duplicate_hashes", "local_admins", "run_events",
       "runs", "schema_version", "sessions", "tool_instances", "triggers", "users",
     ]);
     database.prepare("INSERT INTO users (dsm_username, role, created_at) VALUES (?, ?, ?)")
@@ -50,6 +50,46 @@ test("migration creates the data layout and survives restart without reapplying"
     assert.equal(reopened.prepare("SELECT dsm_username FROM users").get().dsm_username, "owner");
   } finally {
     reopened.close();
+  }
+});
+
+test("upgrading to Agent Aware preserves existing triggers, runs, events and approvals", (t) => {
+  const path = join(makeDataDir(t), "old.sqlite");
+  const prior = new DatabaseSync(path);
+  const migrations = new URL("../src/db/migrations/", import.meta.url);
+  const oldFiles = readdirSync(migrations).filter((name) => /^00[1-5]-.*[.]sql$/.test(name)).sort();
+  prior.exec("CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT");
+  const record = prior.prepare("INSERT INTO schema_version VALUES (?, '2026-01-01')");
+  for (const [index, filename] of oldFiles.entries()) {
+    prior.exec(readFileSync(new URL(filename, migrations), "utf8"));
+    record.run(index + 1);
+  }
+  prior.exec(`
+    INSERT INTO users (id, dsm_username, role, created_at) VALUES (7, 'owner', 'user', '2026-01-01');
+    INSERT INTO agents (id, owner_id, name, created_at) VALUES (8, 7, 'Existing agent', '2026-01-01');
+    INSERT INTO triggers (id, agent_id, kind, spec_json) VALUES (9, 8, 'schedule', '{}');
+    INSERT INTO runs (id, agent_id, owner_id, state, trigger_id, occurrence)
+      VALUES (10, 8, 7, 'awaiting_approval', 9, '2026-01-02');
+    INSERT INTO run_events (id, run_id, ts, kind, payload_json)
+      VALUES (11, 10, '2026-01-02', 'awaiting_approval', '{}');
+    INSERT INTO approvals (id, run_id, proposal_json) VALUES (12, 10, '{}');
+  `);
+  prior.close();
+
+  const upgraded = openDatabase(path);
+  try {
+    assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(), []);
+    assert.equal(upgraded.prepare("PRAGMA foreign_keys").get().foreign_keys, 1);
+    assert.equal(upgraded.prepare("SELECT max(version) AS version FROM schema_version").get().version, SCHEMA_VERSION);
+    assert.equal(upgraded.prepare("SELECT kind FROM triggers WHERE id=9").get().kind, "schedule");
+    assert.equal(upgraded.prepare("SELECT trigger_id FROM runs WHERE id=10").get().trigger_id, 9);
+    assert.equal(upgraded.prepare("SELECT state FROM runs WHERE id=10").get().state, "awaiting_approval");
+    assert.equal(upgraded.prepare("SELECT run_id FROM run_events WHERE id=11").get().run_id, 10);
+    assert.equal(upgraded.prepare("SELECT run_id FROM approvals WHERE id=12").get().run_id, 10);
+    upgraded.exec("INSERT INTO triggers (agent_id, kind, spec_json) VALUES (8, 'agent_aware', '{}')");
+    assert.throws(() => upgraded.exec("INSERT INTO triggers (agent_id, kind, spec_json) VALUES (8, 'agent_aware', '{}')"), /UNIQUE/);
+  } finally {
+    upgraded.close();
   }
 });
 

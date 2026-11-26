@@ -121,6 +121,8 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); margi
   border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
 }
 .trigger-options label:has(input:checked), .day-options label:has(input:checked) { background: var(--accent-soft); border-color: var(--accent); }
+.agent-awareness { border-top: 1px solid var(--line); padding-top: 13px; }
+.agent-awareness > .field { width: min(100%, 350px); }
 .day-options { grid-column: 1 / -1; }
 .day-options legend { margin-bottom: 6px; font-weight: 620; }
 .list-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 0; }

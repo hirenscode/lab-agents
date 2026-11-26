@@ -1,0 +1,227 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
+import { test } from "node:test";
+import { openDatabase } from "../src/db/database.mjs";
+import { createRunEngine } from "../src/runs/engine.mjs";
+import { createPathGuard } from "../src/safety/path-guard.mjs";
+import { createToolRegistry } from "../src/tools/registry.mjs";
+import { createTriggerService } from "../src/triggers/service.mjs";
+import { waitFor } from "../test-support/wait.mjs";
+
+const answer = (content, tool_calls) => ({ message: { content, tool_calls }, usage: { prompt: 2, output: 4 } });
+const call = (id, args) => ({ function: { name: `tool_${id}`, arguments: args } });
+const lastTool = (input) => JSON.parse(input.messages.at(-1).content);
+
+function fixture(t, initialScript) {
+  const dir = mkdtempSync(join(tmpdir(), "lab-aware-"));
+  const shared = join(dir, "share");
+  mkdirSync(shared);
+  const filename = join(dir, "data.sqlite");
+  const pathGuard = createPathGuard([{ id: "share", directory: shared, mode: "write" }]);
+  const tools = createToolRegistry({
+    pathGuard, dataDir: dir,
+    async fetchAllowed() { return { statusCode: 200, body: Buffer.from("Web reference") }; },
+  });
+  let database = openDatabase(filename);
+  let script = initialScript;
+  database.exec(`
+    INSERT INTO users(id,dsm_username,role,created_at) VALUES(1,'one','user','now'),(2,'two','user','now');
+    INSERT INTO agents(id,owner_id,name,config_json,created_at) VALUES
+      (10,1,'Caller','{"task":"Contact another agent"}','now'),
+      (20,1,'Receiver','{"task":"Help with local tasks"}','now'),
+      (30,1,'Helper','{"task":"Help with files"}','now'),
+      (40,2,'Another user','{"task":"Private task"}','now');
+    INSERT INTO brains(id,name,url,priority) VALUES (1,'Fake','http://127.0.0.1:11434',1);
+  `);
+  const brains = { async select() {
+    return { brain: { id: 1 }, model: "fake", client: { chat(input) {
+      const name = input.messages[0].content.match(/^You are ([^.]+)\./)?.[1];
+      return script(name, input);
+    } } };
+  } };
+  let engine = createRunEngine(database, { pathGuard, tools, brains });
+  function addTool(id, agent, type, scope = {}, permission = "read") {
+    const owner = database.prepare("SELECT owner_id FROM agents WHERE id=?").get(agent).owner_id;
+    database.prepare("INSERT INTO tool_instances(id,owner_id,type,name,scope_json,permission,created_at) VALUES(?,?,?,?,?,?,'now')")
+      .run(id, owner, type, type === "agent_message" ? "Contact agent" : type, JSON.stringify(scope), permission);
+    database.prepare("INSERT INTO agent_tools(agent_id,tool_instance_id,owner_id) VALUES(?,?,?)").run(agent, id, owner);
+  }
+  function awareness(agentId, mode = "both", enabled = true) {
+    const owner = agentId === 40 ? 2 : 1;
+    return createTriggerService(database, { engine, pathGuard })
+      .save(owner, agentId, { kind: "agent_aware", enabled, spec: { mode } });
+  }
+  t.after(async () => {
+    await engine.close();
+    database.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return {
+    shared, addTool, awareness,
+    get engine() { return engine; },
+    waiting(id, state) { return waitFor(() => { const row = engine.get(1, id); return row.state === state && row; }); },
+    messages() { return database.prepare("SELECT * FROM agent_messages ORDER BY id").all(); },
+    async restart(next) {
+      await engine.close();
+      database.close();
+      script = next;
+      database = openDatabase(filename);
+      engine = createRunEngine(database, { pathGuard, tools, brains });
+      engine.start();
+    },
+  };
+}
+
+test("a question runs the opted-in receiver on the same brain and returns its answer to the caller", async (t) => {
+  let received = false;
+  const f = fixture(t, (agent, input) => {
+    if (agent === "Receiver") {
+      received = true;
+      assert.equal(input.messages.at(-1).content, "What time is it?");
+      assert.deepEqual(input.tools.map(({ function: fn }) => fn.name), ["tool_21"]);
+      assert.match(input.messages[0].content, /Another agent sent a question/);
+      return answer("A useful answer");
+    }
+    if (input.messages.at(-1).role === "tool") {
+      assert.equal(lastTool(input).reply, "A useful answer");
+      return answer("Received the answer");
+    }
+    assert.match(input.tools[0].function.description, /Receiver: Receiver/);
+    return answer("", [call(11, { message: "What time is it?" })]);
+  });
+  f.awareness(20, "question");
+  f.addTool(11, 10, "agent_message", { agentId: 20 });
+  f.addTool(21, 20, "datetime");
+  f.addTool(22, 20, "file_mover", { mountId: "share" }, "propose");
+  const parent = f.engine.spawn(1, 10);
+  await f.waiting(parent.id, "done");
+  assert.ok(received);
+  const [message] = f.messages();
+  assert.equal(f.engine.get(1, message.child_run_id).state, "done");
+  assert.throws(() => f.engine.get(2, message.child_run_id), { code: "not_found" });
+  assert.ok(f.engine.events(1, parent.id).some(({ kind }) => kind === "agent_reply"));
+  assert.ok(f.engine.events(1, message.child_run_id).some(({ kind }) => kind === "agent_received"));
+  assert.equal(message.mode, "question");
+});
+
+test("a delegated task waits for the receiving agent's normal approval before replying", async (t) => {
+  const f = fixture(t, (agent, input) => {
+    if (input.messages.at(-1).role === "tool") {
+      if (agent === "Caller") assert.equal(lastTool(input).reply, "Moved with approval");
+      return answer(agent === "Caller" ? "Task reply received" : "Moved with approval");
+    }
+    return agent === "Caller"
+      ? answer("", [call(11, { mode: "task", message: "Move the test file" })])
+      : answer("", [call(21, { path: "sample.txt" })]);
+  });
+  f.awareness(20, "task");
+  f.addTool(11, 10, "agent_message", { agentId: 20 });
+  f.addTool(21, 20, "file_mover", { mountId: "share" }, "propose");
+  const source = join(f.shared, "sample.txt");
+  writeFileSync(source, "fixture");
+  const parent = f.engine.spawn(1, 10);
+  await f.waiting(parent.id, "waiting_for_agent");
+  const [message] = f.messages();
+  const child = await f.waiting(message.child_run_id, "awaiting_approval");
+  assert.ok(existsSync(source));
+  assert.equal(f.engine.get(1, parent.id).state, "waiting_for_agent");
+  f.engine.decide(1, child.id, child.approvals[0].id, "approved");
+  await f.waiting(parent.id, "done");
+  assert.equal(existsSync(source), false);
+});
+
+test("waiting callers resume after restart without creating another delivery", async (t) => {
+  const called = (agent, input) => {
+    if (agent === "Caller") {
+      return input.messages.at(-1).role === "tool"
+        ? answer(lastTool(input).reply) : answer("", [call(11, { message: "Please reply" })]);
+    }
+  };
+  const f = fixture(t, (agent, input) => agent === "Caller" ? called(agent, input)
+    : setTimeout(60_000, undefined, { signal: input.signal }));
+  f.awareness(20);
+  f.addTool(11, 10, "agent_message", { agentId: 20 });
+  const parent = f.engine.spawn(1, 10);
+  await f.waiting(parent.id, "waiting_for_agent");
+  const [before] = f.messages();
+  await f.waiting(before.child_run_id, "running");
+  await f.restart((agent, input) => agent === "Caller" ? called(agent, input) : answer("Recovered reply"));
+  await f.waiting(parent.id, "done");
+  assert.deepEqual(f.messages(), [before]);
+  assert.ok(f.engine.events(1, parent.id).some(({ kind, payload }) => kind === "done" && payload.result === "Recovered reply"));
+});
+
+test("killing a caller also cancels its active delegated run", async (t) => {
+  const f = fixture(t, (agent, input) => agent === "Caller" ? answer("", [call(11, { message: "Wait here" })])
+    : setTimeout(60_000, undefined, { signal: input.signal }));
+  f.awareness(20);
+  f.addTool(11, 10, "agent_message", { agentId: 20 });
+  const parent = f.engine.spawn(1, 10);
+  await f.waiting(parent.id, "waiting_for_agent");
+  const [child] = f.messages();
+  await f.waiting(child.child_run_id, "running");
+  assert.equal(f.engine.kill(1, parent.id).state, "killed");
+  assert.equal(f.engine.get(1, child.child_run_id).state, "killed");
+});
+
+test("delivery refuses agents outside the owner, unavailable recipients, and cycles", async (t) => {
+  const replies = [];
+  const f = fixture(t, (agent, input) => {
+    if (input.messages.at(-1).role === "tool") {
+      const result = lastTool(input);
+      if (agent === "Receiver") {
+        assert.match(result.error, /cannot revisit/);
+        return answer("Cycle prevented");
+      }
+      replies.push(...input.messages.filter(({ role }) => role === "tool").map(({ content }) => JSON.parse(content)));
+      return answer("Done");
+    }
+    return agent === "Receiver" ? answer("", [call(21, { message: "Try the caller again" })]) : answer("", [
+      call(11, { message: "Another user's agent" }), call(12, { message: "Agent Aware is off" }), call(13, { message: "Reach the receiver" }),
+    ]);
+  });
+  f.awareness(10);
+  f.awareness(20);
+  f.awareness(30, "both", false);
+  f.awareness(40);
+  f.addTool(11, 10, "agent_message", { agentId: 40 });
+  f.addTool(12, 10, "agent_message", { agentId: 30 });
+  f.addTool(13, 10, "agent_message", { agentId: 20 });
+  f.addTool(21, 20, "agent_message", { agentId: 10 });
+  await f.waiting(f.engine.spawn(1, 10).id, "done");
+  assert.equal(f.messages().length, 1);
+  assert.equal(replies.length, 3);
+  assert.match(replies[0].error, /unavailable/);
+  assert.match(replies[1].error, /turned off/);
+  assert.equal(replies[2].reply, "Cycle prevented");
+});
+
+test("a web result is marked web-derived and blocks a later file-changing delegation", async (t) => {
+  let outputs;
+  const f = fixture(t, (agent, input) => {
+    if (agent === "Receiver") {
+      return input.messages.at(-1).role === "tool" ? answer("Web-derived reply")
+        : answer("", [call(21, { url: "https://example.com/" })]);
+    }
+    assert.equal(agent, "Caller");
+    if (input.messages.at(-1).role === "tool") {
+      outputs = input.messages.filter(({ role }) => role === "tool").map(({ content }) => JSON.parse(content));
+      return answer("Done");
+    }
+    return answer("", [call(11, { message: "Find a web reference" }),
+      call(12, { mode: "task", message: "Move a file" })]);
+  });
+  f.awareness(20);
+  f.awareness(30);
+  f.addTool(11, 10, "agent_message", { agentId: 20 });
+  f.addTool(12, 10, "agent_message", { agentId: 30 });
+  f.addTool(21, 20, "web_fetch", { allowedDomains: ["example.com"] });
+  f.addTool(31, 30, "file_mover", { mountId: "share" }, "propose");
+  await f.waiting(f.engine.spawn(1, 10).id, "done");
+  assert.equal(f.messages().length, 1);
+  assert.equal(outputs[0].source, "web");
+  assert.match(outputs[1].error, /web access with file-changing tools/);
+});

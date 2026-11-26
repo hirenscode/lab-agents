@@ -82,6 +82,27 @@ test("API isolates tools, agents, runs and kills, and checks CSRF on all mutatio
   assert.equal((await app.inject({ method: "POST", url: "/api/brains", headers: other, payload: {} })).statusCode, 403);
 });
 
+test("Agent Message tool setup requires a receiving agent owned by the signed-in user", async (t) => {
+  const { app } = appFixture(t, await fakeDsm(t));
+  const owner = await login(app, "owner");
+  const other = await login(app, "other");
+  const receiver = await app.inject({ method: "POST", url: "/api/agents", headers: owner, payload: agent });
+  assert.equal(receiver.statusCode, 201, receiver.body);
+  const agentId = receiver.json().id;
+  const createTool = (headers) => app.inject({ method: "POST", url: "/api/tools", headers,
+    payload: { type: "agent_message", name: "Ask Clock", scope: { agentId }, permission: "read" } });
+  assert.equal((await createTool(owner)).json().code, "agent_message_denied");
+  const awareness = await app.inject({ method: "POST", url: `/api/agents/${agentId}/triggers`, headers: owner,
+    payload: { kind: "agent_aware", spec: { mode: "question" }, enabled: true } });
+  assert.equal(awareness.statusCode, 201, awareness.body);
+  const created = await createTool(owner);
+  assert.equal(created.statusCode, 201, created.body);
+  assert.equal(created.json().scope.agentId, agentId);
+  const denied = await createTool(other);
+  assert.equal(denied.statusCode, 400, denied.body);
+  assert.equal(denied.json().code, "agent_message_denied");
+});
+
 test("local admin uses a scrypt credential with an HttpOnly session and can sign out", async (t) => {
   const { app, dir } = appFixture(t);
   const db = openDatabase(initializeDataDirectory(dir));

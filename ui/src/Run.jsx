@@ -4,7 +4,10 @@ import { activeStates, completedStates, formatDate, runLabels } from "./model.mj
 import { LogOutput } from "./log-output.mjs";
 import { appendLogEvent, filterLog, logFilters } from "./run-log.mjs";
 
-const logLabels = { delta: "Response", weather_data: "Weather source" };
+const logLabels = {
+  delta: "Response", weather_data: "Weather source", agent_message: "Message sent",
+  agent_received: "Message received", agent_reply: "Agent reply",
+};
 
 function eventText(event) {
   const payload = event.payload;
@@ -13,6 +16,12 @@ function eventText(event) {
     {" · Location data by "}<a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
   </>;
   if (event.kind === "delta" || (event.kind === "done" && payload.result)) return <LogOutput event={event} />;
+  if (["agent_message", "agent_received", "agent_reply", "waiting_for_agent"].includes(event.kind) && payload.runId) {
+    return <><a href={`#runs/${payload.runId}`}>{payload.agentName} · Run #{payload.runId}</a>
+      {payload.mode && ` · ${payload.mode === "task" ? "Delegated task" : "Question"}`}
+      {payload.state && ` · ${runLabels[payload.state]}`}
+    </>;
+  }
   if (event.kind === "tool_call") return payload.tool;
   if (event.kind === "progress") return [payload.phase, `${payload.scanned ?? 0} scanned`,
     payload.hashed !== undefined && `${payload.hashed} hashed`].filter(Boolean).join(" · ");
