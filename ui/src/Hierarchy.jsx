@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Card, Empty, ErrorText, Heading, Status } from "./common.jsx";
-import { configuredGraph, hierarchy, observedGraph } from "./hierarchy.mjs";
+import { configuredGraph, connectionPath, hierarchy, observedGraph } from "./hierarchy.mjs";
 import { formatDate } from "./model.mjs";
 
 function AgentLabel({ agent }) {
@@ -10,39 +10,115 @@ function AgentLabel({ agent }) {
   </div>;
 }
 
-function Branch({ branch, agents }) {
-  const { id, route, reference, children } = branch;
-  const agent = agents.get(id);
-  return <div className="hierarchy-branch">
-    {route && <div className={`hierarchy-connector${route.enabled ? "" : " route-disabled"}`}>
-      <div className="hierarchy-edge-label">
+function angleBetween([x1, y1], [x2, y2]) {
+  return Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
+}
+
+function LinkLines({ paths }) {
+  return <div className="hierarchy-lines" aria-hidden="true">
+    {paths.map(({ key, points, startId, directions }) => {
+      const disabled = directions.every((route) => !route.enabled);
+      return <div key={key}>
+        {points.slice(1).map((point, index) => {
+          const start = points[index];
+          return <span key={index} className={`hierarchy-line${disabled ? " unavailable" : ""}`} style={{
+            left: start[0], top: start[1], width: Math.hypot(point[0] - start[0], point[1] - start[1]),
+            transform: `rotate(${angleBetween(start, point)}deg)`,
+          }} />;
+        })}
+        {directions.map(({ to, enabled }) => {
+          const [tip, previous] = to === startId ? points : [points.at(-1), points.at(-2)];
+          return <span key={to} className={`hierarchy-arrowhead${enabled ? "" : " unavailable"}`} style={{
+            left: tip[0], top: tip[1], transform: `rotate(${angleBetween(previous, tip)}deg) translate(-100%, -50%)`,
+          }} />;
+        })}
+      </div>;
+    })}
+  </div>;
+}
+
+function Connections({ group, agents }) {
+  return <details className="hierarchy-connections">
+    <summary>Connection details</summary>
+    <ul>
+      {group.connections.flatMap(({ directions }) => directions.map((route) => <li key={`${route.from}:${route.to}`}>
+        <strong>{agents.get(route.from).name} → {agents.get(route.to).name}</strong>
+        {" · "}
         {route.sources ? [...route.sources].join(" · ") : <a href={`#runs/${route.senderRunId}`}>
           {route.count === 1 ? "1 message" : `${route.count} messages`} · Latest run
         </a>}
         {!route.enabled && <span className="muted"> · Agent Aware off</span>}
+      </li>))}
+    </ul>
+  </details>;
+}
+
+function DiagramGroup({ group, agents }) {
+  const stageRef = useRef(null);
+  const [paths, setPaths] = useState([]);
+  const { levels, connections } = group;
+
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    const rowElements = [...stage.querySelectorAll(".hierarchy-row")];
+    function measure() {
+      const origin = stage.getBoundingClientRect();
+      const boxes = new Map();
+      const rows = rowElements.map((row, level) => {
+        const { top, bottom } = row.getBoundingClientRect();
+        [...row.children].forEach((node, column) => {
+          const bounds = node.getBoundingClientRect();
+          const id = levels[level][column];
+          boxes.set(id, {
+            id, level, column, top: bounds.top - origin.top, bottom: bounds.bottom - origin.top,
+            left: bounds.left - origin.left, right: bounds.right - origin.left,
+            center: (bounds.left + bounds.right) / 2 - origin.left,
+          });
+        });
+        return { top: top - origin.top, bottom: bottom - origin.top };
+      });
+      setPaths(connections.map((connection, index) => ({
+        ...connection,
+        ...connectionPath(connection, boxes, rows, origin.width - 12 - (index % 3) * 8),
+      })));
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    rowElements.forEach((row) => observer.observe(row));
+    measure();
+    return () => observer.disconnect();
+  }, [levels, connections]);
+
+  const label = levels[0].map((id) => agents.get(id).name).join(", ");
+  return <Card className="hierarchy-diagram">
+    <div className="hierarchy-scroll" role="group" aria-label={`Routes from ${label}`} tabIndex={0}>
+      <div className="hierarchy-stage" ref={stageRef}>
+        <LinkLines paths={paths} />
+        {levels.map((row, index) => <div className={`hierarchy-row${index === 0 ? " hierarchy-roots" : ""}`} key={row[0]}>
+          {row.map((id) => {
+            const agent = agents.get(id);
+            return <div className="hierarchy-node" key={id}>
+              <AgentLabel agent={agent} />
+              {!agent.active && <small>Archived</small>}
+            </div>;
+          })}
+        </div>)}
       </div>
-      <span className="hierarchy-arrow" aria-hidden="true" />
-    </div>}
-    <div className="hierarchy-node">
-      <AgentLabel agent={agent} />
-      {!agent.active && <small>Archived</small>}
-      {reference && <small>Routes shown elsewhere</small>}
     </div>
-    {children.length > 0 && <ul className="hierarchy-children">
-      {children.map((child) => <li className="hierarchy-child" key={child.id}><Branch branch={child} agents={agents} /></li>)}
-    </ul>}
-  </div>;
+    <Connections group={group} agents={agents} />
+  </Card>;
 }
 
 function Diagram({ graph }) {
-  const { trees, standalone } = hierarchy(graph);
+  const { groups, standalone } = hierarchy(graph);
+  const hasUnavailable = graph.routes.some(({ enabled }) => !enabled);
   return <div className="stack">
-    {trees.length > 0 && <p className="muted">Arrows point from sender to receiver.</p>}
-    {trees.map((tree) => <Card className="hierarchy-diagram" key={tree.id}>
-      <div className="hierarchy-scroll" role="group" aria-label={`Routes from ${graph.byId.get(tree.id).name}`} tabIndex={0}>
-        <div className="hierarchy-tree"><Branch branch={tree} agents={graph.byId} /></div>
-      </div>
-    </Card>)}
+    {groups.length > 0 && <p className="muted">
+      Arrowheads point toward receivers. Two arrowheads show a link in both directions.
+      {hasUnavailable && " Muted arrows indicate Agent Aware is off for the receiver."}
+    </p>}
+    {groups.map((group) => <DiagramGroup key={group.levels[0][0]} group={group} agents={graph.byId} />)}
     {standalone.length > 0 && <Card className="panel">
       <h2>Standalone agents</h2>
       <ul className="hierarchy-standalone">{standalone.map((id) =>

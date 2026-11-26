@@ -40,33 +40,86 @@ export function observedGraph(agents, recent) {
 }
 
 export function hierarchy({ byId, routes }) {
-  const edges = new Map([...byId.keys()].map((id) => [id, []]));
+  const ids = [...byId.keys()].sort((a, b) => a - b);
+  const outgoing = new Map(ids.map((id) => [id, []]));
+  const adjacent = new Map(ids.map((id) => [id, new Set()]));
   const incoming = new Set();
+  const connections = new Map();
+
   for (const route of routes) {
-    edges.get(route.from).push(route);
-    incoming.add(route.to);
+    const { from, to } = route;
+    if (from === to) continue;
+    outgoing.get(from).push(to);
+    adjacent.get(from).add(to);
+    adjacent.get(to).add(from);
+    incoming.add(to);
+    const [first, second] = from < to ? [from, to] : [to, from];
+    const key = routeKey(first, second);
+    const connection = connections.get(key) ?? { key, first, second, directions: [] };
+    connection.directions.push(route);
+    connections.set(key, connection);
   }
 
   const standalone = [];
-  const trees = [];
-  const expanded = new Set();
+  const groups = [];
+  const seen = new Set();
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    if (!adjacent.get(id).size) {
+      standalone.push(id);
+      continue;
+    }
 
-  function branch(id, route, depth) {
-    // Cross-links and cycles can point to an existing node without expanding it again.
-    // Start a separate section for deep branches to keep each diagram usable.
-    const reference = expanded.has(id) || (depth === 4 && edges.get(id).length > 0);
-    if (reference) return { id, route, reference: edges.get(id).length > 0, children: [] };
-    expanded.add(id);
-    return { id, route, children: edges.get(id).map((edge) => branch(edge.to, edge, depth + 1)) };
+    const members = [id];
+    seen.add(id);
+    for (const member of members) {
+      for (const neighbor of adjacent.get(member)) {
+        if (seen.has(neighbor)) continue;
+        seen.add(neighbor);
+        members.push(neighbor);
+      }
+    }
+
+    const levels = [];
+    const remaining = new Set(members.sort((a, b) => a - b));
+    let next = members.filter((member) => !incoming.has(member));
+    while (remaining.size) {
+      // A group made entirely of cycles still needs a stable starting point.
+      const level = next.length ? next : [remaining.values().next().value];
+      levels.push(level);
+      for (const member of level) remaining.delete(member);
+      next = [...new Set(level.flatMap((member) => outgoing.get(member)))]
+        .filter((member) => remaining.has(member)).sort((a, b) => a - b);
+    }
+    const groupConnections = members.flatMap((member) => [...adjacent.get(member)]
+      .filter((neighbor) => member < neighbor).map((neighbor) => connections.get(routeKey(member, neighbor))));
+    groups.push({ levels, connections: groupConnections });
+  }
+  return { groups, standalone };
+}
+
+export function connectionPath(connection, boxes, rows, rail) {
+  const first = boxes.get(connection.first);
+  const second = boxes.get(connection.second);
+  const [start, end] = first.level < second.level || (first.level === second.level && first.column < second.column)
+    ? [first, second] : [second, first];
+  let points;
+  if (start.level === end.level && end.column === start.column + 1) {
+    const y = (Math.max(start.top, end.top) + Math.min(start.bottom, end.bottom)) / 2;
+    points = [[start.right, y], [end.left, y]];
+  } else if (start.level === end.level) {
+    // Run peer links below their row when a card sits between their endpoints.
+    const y = rows[start.level].bottom + 18;
+    points = [[start.center, start.bottom], [start.center, y], [end.center, y], [end.center, end.bottom]];
+  } else {
+    const fromLane = (rows[start.level].bottom + rows[start.level + 1].top) / 2;
+    const toLane = (rows[end.level - 1].bottom + rows[end.level].top) / 2;
+    const middle = end.level === start.level + 1
+      ? [[start.center, fromLane], [end.center, toLane]]
+      : [[start.center, fromLane], [rail, fromLane], [rail, toLane], [end.center, toLane]];
+    points = [[start.center, start.bottom], ...middle, [end.center, end.top]];
   }
 
-  for (const id of byId.keys()) {
-    if (incoming.has(id)) continue;
-    if (edges.get(id).length) trees.push(branch(id, null, 0));
-    else standalone.push(id);
-  }
-  for (const id of incoming) {
-    if (!expanded.has(id)) trees.push(branch(id, null, 0));
-  }
-  return { trees, standalone };
+  const distinct = points.filter(([x, y], index) => index === 0 || x !== points[index - 1][0] || y !== points[index - 1][1]);
+  return { startId: start.id, points: distinct };
 }

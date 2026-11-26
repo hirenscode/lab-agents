@@ -10,4 +10,4 @@ Run `npm test` for backend and console coverage. The browser check used a dispos
 
 Live DSM, Ollama, Synology shares and the hosted release remain pending.
 
-Open **Agents → Hierarchy** to see who can contact whom through a Team selection or an Agent Message tool. Arrows point from senders to receivers. Disabled Agent Aware routes are marked, and standalone agents appear below the teams. **Recent messages** draws the last 40 actual exchanges and links to both runs, including for routes that have since changed.
+Open **Agents → Hierarchy** to see who can contact whom through a Team selection or an Agent Message tool. Each agent appears once. Arrows point toward receivers, and a link with arrowheads at both ends shows communication in both directions. Open **Connection details** for route types and statuses. Muted arrows mark disabled recipients, and standalone agents appear below the teams. **Recent messages** draws the last 40 actual exchanges and links to both runs, including for routes that have since changed.
