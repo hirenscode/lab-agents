@@ -3,7 +3,7 @@ import { agentAwareTrigger } from "./model.mjs";
 const routeKey = (from, to) => `${from}:${to}`;
 
 export function configuredGraph(agents, triggers) {
-  const byId = new Map(agents.map((agent) => [agent.id, { ...agent, active: true }]));
+  const byId = new Map(agents.map(({ id, name, config }) => [id, { id, name, description: config.description, active: true }]));
   const routes = new Map();
 
   function add(from, to, source) {
@@ -14,7 +14,7 @@ export function configuredGraph(agents, triggers) {
     routes.set(key, route);
   }
 
-  for (const agent of byId.values()) {
+  for (const agent of agents) {
     for (const teammate of agent.config.teamIds ?? []) add(agent.id, teammate, "Team");
     for (const tool of agent.tools) {
       if (tool.type === "agent_message") add(agent.id, tool.scope.agentId, "Agent Message");
@@ -24,13 +24,13 @@ export function configuredGraph(agents, triggers) {
 }
 
 export function observedGraph(agents, recent) {
-  const active = new Map(agents.map((agent) => [agent.id, agent]));
+  const active = new Set(agents.map(({ id }) => id));
   const byId = new Map();
   const routes = new Map();
   for (const message of recent) {
-    const { senderId: from, senderName, receiverId: to, receiverName, senderRunId } = message;
-    byId.set(from, { id: from, name: senderName, active: active.has(from) });
-    byId.set(to, { id: to, name: receiverName, active: active.has(to) });
+    const { senderId: from, senderName, senderDescription, receiverId: to, receiverName, receiverDescription, senderRunId } = message;
+    byId.set(from, { id: from, name: senderName, description: senderDescription, active: active.has(from) });
+    byId.set(to, { id: to, name: receiverName, description: receiverDescription, active: active.has(to) });
     const key = routeKey(from, to);
     const route = routes.get(key) ?? { from, to, count: 0, senderRunId, enabled: true };
     route.count++;

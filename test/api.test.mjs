@@ -209,7 +209,7 @@ test("recent agent messages expose only the signed-in owner's latest exchanges a
   const owner = await login(app, "owner");
   const other = await login(app, "other");
   const database = openDatabase(initializeDataDirectory(dir));
-  const addAgent = database.prepare("INSERT INTO agents(owner_id,name,created_at) VALUES(?,?,'2026-11-26')");
+  const addAgent = database.prepare("INSERT INTO agents(owner_id,name,config_json,created_at) VALUES(?,?,?,'2026-11-26')");
   const addRun = database.prepare(`
     INSERT INTO runs(agent_id,owner_id,state,task,created_at) VALUES(?,?,'done','fixture private body',?)
   `);
@@ -220,7 +220,9 @@ test("recent agent messages expose only the signed-in owner's latest exchanges a
   `);
   function addExchanges(username, names, count) {
     const { id } = database.prepare("SELECT id FROM users WHERE dsm_username=?").get(username);
-    const [source, target] = names.map((name) => Number(addAgent.run(id, name).lastInsertRowid));
+    const descriptions = ["Team lead", "Specialist"];
+    const [source, target] = names.map((name, index) =>
+      Number(addAgent.run(id, name, JSON.stringify({ description: descriptions[index] })).lastInsertRowid));
     const rows = [];
     for (let index = 0; index < count; index++) {
       const sentAt = new Date(Date.UTC(2026, 10, 26, 0, index)).toISOString();
@@ -229,6 +231,7 @@ test("recent agent messages expose only the signed-in owner's latest exchanges a
       workflow.run(senderRunId);
       const messageId = Number(exchange.run(id, senderRunId, senderRunId, receiverRunId).lastInsertRowid);
       rows.push({ id: messageId, senderId: source, senderName: names[0], receiverId: target, receiverName: names[1],
+        senderDescription: descriptions[0], receiverDescription: descriptions[1],
         senderRunId, receiverRunId, sentAt, state: "done", mode: "question" });
     }
     return rows.reverse().slice(0, 40);

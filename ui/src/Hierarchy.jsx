@@ -3,8 +3,11 @@ import { Card, Empty, ErrorText, Heading, Status } from "./common.jsx";
 import { configuredGraph, hierarchy, observedGraph } from "./hierarchy.mjs";
 import { formatDate } from "./model.mjs";
 
-function AgentLink({ agent }) {
-  return agent.active ? <a href={`#agents/${agent.id}/edit`}>{agent.name}</a> : <span>{agent.name}</span>;
+function AgentLabel({ agent }) {
+  return <div>
+    <strong>{agent.active ? <a href={`#agents/${agent.id}/edit`}>{agent.name}</a> : agent.name}</strong>
+    {agent.description && <small className="hierarchy-description">{agent.description}</small>}
+  </div>;
 }
 
 function Branch({ branch, agents }) {
@@ -21,7 +24,7 @@ function Branch({ branch, agents }) {
       <span className="hierarchy-arrow" aria-hidden="true" />
     </div>}
     <div className="hierarchy-node">
-      <strong><AgentLink agent={agent} /></strong>
+      <AgentLabel agent={agent} />
       {!agent.active && <small>Archived</small>}
       {reference && <small>Routes shown elsewhere</small>}
     </div>
@@ -43,7 +46,7 @@ function Diagram({ graph }) {
     {standalone.length > 0 && <Card className="panel">
       <h2>Standalone agents</h2>
       <ul className="hierarchy-standalone">{standalone.map((id) =>
-        <li key={id}><AgentLink agent={graph.byId.get(id)} /></li>)}</ul>
+        <li key={id}><AgentLabel agent={graph.byId.get(id)} /></li>)}</ul>
     </Card>}
   </div>;
 }

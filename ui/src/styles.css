@@ -262,7 +262,8 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); margi
   background: var(--surface-2);
 }
 .hierarchy-tree > .hierarchy-branch > .hierarchy-node { border-color: var(--accent); background: var(--accent-soft); }
-.hierarchy-node small { color: var(--muted); }
+.hierarchy-node small, .hierarchy-description { color: var(--muted); }
+.hierarchy-description { display: block; margin-top: 3px; font-size: var(--font-size-xs); overflow-wrap: anywhere; }
 .hierarchy-children {
   display: flex; justify-content: center; align-items: flex-start; position: relative;
   margin: 0; padding: 16px 0 0; list-style: none;

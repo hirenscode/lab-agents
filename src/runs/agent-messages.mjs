@@ -57,6 +57,8 @@ export function createAgentMessages(database) {
   const recent = database.prepare(`
     SELECT m.id, m.mode, p.id AS senderRunId, sender.id AS senderId, sender.name AS senderName,
       r.id AS receiverRunId, receiver.id AS receiverId, receiver.name AS receiverName,
+      COALESCE(json_extract(sender.config_json, '$.description'), '') AS senderDescription,
+      COALESCE(json_extract(receiver.config_json, '$.description'), '') AS receiverDescription,
       r.created_at AS sentAt, r.state
     FROM agent_messages m
       JOIN runs p ON p.id=m.parent_run_id JOIN agents sender ON sender.id=p.agent_id
