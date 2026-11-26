@@ -40,7 +40,12 @@ export const Badge = ({
   const currentSize = sizeMap[size] || sizeMap.medium;
 
   // Get color from tokens or use custom color
-  const badgeColor = tokens.colors.accent[color] || color;
+  const themeColors = tokens.colors[theme];
+  const badgeColor = color === 'primary'
+    ? (tokens.colors.accent.primary ?? themeColors.primary)
+    : (tokens.colors.accent[color] ?? color);
+  const semanticText = themeColors[`${color}Text`];
+  const semanticBackground = color === "primary" ? themeColors.primarySurface : themeColors[color];
 
   const getBackgroundColor = () => {
     switch (variant) {
@@ -49,7 +54,7 @@ export const Badge = ({
       case 'outlined':
         return 'transparent';
       case 'subtle':
-        return `${badgeColor}20`;
+        return semanticText ? semanticBackground : `${badgeColor}20`;
       default:
         return badgeColor;
     }
@@ -60,13 +65,13 @@ export const Badge = ({
       case 'filled':
         return (color === 'neonCyan' || color === 'quantumLime')
           ? tokens.colors.light.textPrimary
-          : '#fff';
+          : tokens.colors.accent.white;
       case 'outlined':
         return badgeColor;
       case 'subtle':
-        return badgeColor;
+        return semanticText ?? badgeColor;
       default:
-        return '#fff';
+        return tokens.colors.accent.white;
     }
   };
 
@@ -106,10 +111,10 @@ export const Badge = ({
         backgroundColor: getBackgroundColor(),
         color: getTextColor(),
         border: getBorder(),
-        borderRadius: '9999px',
+        borderRadius: tokens.borderRadius.full,
         fontFamily: tokens.typography.fonts.body,
         fontSize: currentSize.fontSize,
-        fontWeight: tokens.typography.weights.medium,
+        fontWeight: tokens.typography.weights.semibold,
         lineHeight: 1,
         whiteSpace: 'nowrap',
         verticalAlign: 'middle',

@@ -50,7 +50,7 @@ function Login({ onLogin, theme, switchTheme }) {
   return <>
     <header className="top-bar"><div className="top-inner"><Logo /><ThemeButton theme={theme} switchTheme={switchTheme} /></div></header>
     <main className="signin-wrap">
-      <Card className="signin">
+      <Card className="signin" elevation="dialog">
         <div className="login-mark" aria-hidden="true"><span className="brand-mark"><span /></span></div>
         <h1>Sign in to Lab Agents</h1><p>Use your NAS account to manage your agents.</p>
         <ErrorText message={error} />
@@ -149,7 +149,6 @@ function App() {
   const [session, setSession] = useState(undefined);
   const [error, setError] = useState("");
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
     localStorage.setItem("lab-agents-theme", theme);
   }, [theme]);
   useEffect(() => {

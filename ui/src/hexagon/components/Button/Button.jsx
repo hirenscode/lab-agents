@@ -30,7 +30,10 @@ export const Button = React.forwardRef(({
     'ghost': 'text',
     'filled': 'filled',
     'outline': 'outline',
-    'text': 'text'
+    'text': 'text',
+    'neutral': 'neutral',
+    'danger': 'danger',
+    'quiet': 'quiet',
   };
 
   const internalVariant = variantMap[variant] || 'filled';
@@ -44,7 +47,7 @@ export const Button = React.forwardRef(({
       paddingY: tokens.spacing['1'],
       paddingX: tokens.spacing['3'],
       fontSize: tokens.typography.sizes.sm,
-      minHeight: '32px',
+      minHeight: '36px',
     },
     medium: {
       paddingY: tokens.spacing['2'],
@@ -61,7 +64,10 @@ export const Button = React.forwardRef(({
   };
 
   const currentSize = sizeConfig[size];
-  const accentColor = tokens.colors.accent[color] || tokens.colors.accent.primary;
+  const themeColors = tokens.colors[theme];
+  const accentColor = color === 'primary'
+    ? (tokens.colors.accent.primary ?? themeColors.primary)
+    : (tokens.colors.accent[color] ?? themeColors.primary);
 
   // Color configurations based on variant
   let backgroundColor, textColor, borderColor;
@@ -70,7 +76,7 @@ export const Button = React.forwardRef(({
     backgroundColor = accentColor;
     textColor = (color === 'neonCyan' || color === 'quantumLime')
       ? tokens.colors.light.textPrimary
-      : tokens.colors.dark.textPrimary;
+      : tokens.colors.accent.white;
     borderColor = 'transparent';
   } else if (isOutline) {
     backgroundColor = 'transparent';
@@ -78,7 +84,19 @@ export const Button = React.forwardRef(({
     borderColor = accentColor;
   } else if (isText) {
     backgroundColor = 'transparent';
-    textColor = tokens.colors[theme].textPrimary;
+    textColor = themeColors.textPrimary;
+    borderColor = 'transparent';
+  } else if (internalVariant === 'neutral') {
+    backgroundColor = themeColors.cardBg;
+    textColor = themeColors.textPrimary;
+    borderColor = themeColors.borderStrong;
+  } else if (internalVariant === 'danger') {
+    backgroundColor = themeColors.error;
+    textColor = themeColors.errorText;
+    borderColor = themeColors.errorBorder;
+  } else if (internalVariant === 'quiet') {
+    backgroundColor = 'transparent';
+    textColor = themeColors.textSecondary;
     borderColor = 'transparent';
   }
 
@@ -132,18 +150,13 @@ export const Button = React.forwardRef(({
         minHeight: currentSize.minHeight,
         // Focus visible styles for keyboard navigation
         outline: 'none',
-        ...(!isFilled && !isText && {
-          ':hover': {
-            backgroundColor: `${accentColor}10`
-          }
-        }),
         // Merge custom styles LAST so they can override internal styles
         ...customStyle
       }}
       onFocus={(e) => {
         // Add visible focus ring for keyboard navigation
         e.target.style.boxShadow = `0 0 0 3px ${accentColor}40, ${isFilled ? `${tokens.shadows.soft} ${tokens.colors[theme].shadow}` : 'none'}`;
-        e.target.style.outline = `2px solid ${accentColor}`;
+        e.target.style.outline = `2px solid ${themeColors.focusRing}`;
         e.target.style.outlineOffset = '2px';
         props.onFocus?.(e);
       }}

@@ -16,47 +16,64 @@
 import { mergeTokens, validateCustomConfig } from './mergeTokens.js';
 import { transformPaletteConfig } from './paletteGenerator.js';
 
+const geistSans = '"Geist Sans", system-ui, sans-serif';
+
 // Default design tokens - can be overridden by customize-ui.js
 const defaultDesignTokens = {
   colors: {
     dark: {
-      base: '#0E0F13',
-      cardBg: '#1A1C21',
-      textPrimary: '#F4F6F8',
-      textSecondary: '#9CA3AF',
-      shadow: 'rgba(0, 0, 0, 0.4)',
-      border: 'rgba(255, 255, 255, 0.2)',
-      inputBg: 'rgba(0,0,0,0.2)',
-      focusRing: 'rgba(59, 130, 246, 0.5)',
-      success: 'rgba(16, 185, 129, 0.2)',
-      successText: '#10B981',
-      error: 'rgba(239, 68, 68, 0.2)',
-      errorText: '#EF4444',
-      warning: 'rgba(245, 158, 11, 0.2)',
-      warningText: '#F59E0B',
-      info: 'rgba(59, 130, 246, 0.2)',
-      infoText: '#3B82F6',
+      base: '#141624',
+      cardBg: '#1d2032',
+      surfaceSubtle: '#252941',
+      textPrimary: '#f0f1fb',
+      textSecondary: '#b5bbd2',
+      shadow: 'rgba(0, 0, 0, .20)',
+      border: '#353952',
+      borderStrong: '#505670',
+      inputBg: '#1d2032',
+      primary: '#6759e7',
+      primaryText: '#c7bdff',
+      primarySurface: '#323059',
+      focusRing: '#c7bdff',
+      success: '#233f37',
+      successText: '#a0e6c1',
+      error: '#462932',
+      errorText: '#ffc2c9',
+      errorBorder: '#704151',
+      warning: '#4d3d2e',
+      warningText: '#f8d494',
+      info: '#283953',
+      infoText: '#b4d4ff',
+      neutral: '#32374d',
+      neutralText: '#c5cce4',
     },
     light: {
-      base: '#F4F6F8',
-      cardBg: '#FFFFFF',
-      textPrimary: '#0E0F13',
-      textSecondary: '#4B5563',
-      shadow: 'rgba(0, 0, 0, 0.1)',
-      border: 'rgba(0, 0, 0, 0.2)',
-      inputBg: '#E5E7EB',
-      focusRing: 'rgba(59, 130, 246, 0.5)',
-      success: 'rgba(16, 185, 129, 0.1)',
-      successText: '#059669',
-      error: 'rgba(239, 68, 68, 0.1)',
-      errorText: '#DC2626',
-      warning: 'rgba(245, 158, 11, 0.1)',
-      warningText: '#D97706',
-      info: 'rgba(59, 130, 246, 0.1)',
-      infoText: '#2563EB',
+      base: '#f6f7fa',
+      cardBg: '#ffffff',
+      surfaceSubtle: '#f9f9fc',
+      textPrimary: '#181a2e',
+      textSecondary: '#5c6478',
+      shadow: 'rgba(36, 36, 77, .075)',
+      border: '#e2e5ee',
+      borderStrong: '#d3d7e4',
+      inputBg: '#ffffff',
+      primary: '#5146d9',
+      primaryText: '#4e42cf',
+      primarySurface: '#edeaff',
+      focusRing: '#4e42cf',
+      success: '#e6f6ee',
+      successText: '#166249',
+      error: '#fff2f3',
+      errorText: '#a52a38',
+      errorBorder: '#f0c8cd',
+      warning: '#fff2d5',
+      warningText: '#84530a',
+      info: '#eaf2ff',
+      infoText: '#224d93',
+      neutral: '#eff1f6',
+      neutralText: '#4d556b',
     },
     accent: {
-      primary: '#3B82F6', // Atomic Blue
       neonCyan: '#00F5D4',
       auroraPurple: '#A78BFA',
       solarOrange: '#FB923C',
@@ -72,17 +89,21 @@ const defaultDesignTokens = {
       cosmicBlue: '#6366F1',
       stellarPink: '#EC4899',
       galacticGold: '#FBBF24',
+      brandStart: '#7867f6',
+      brandEnd: '#4e41d3',
+      brandHighlight: 'rgba(255, 255, 255, .3)',
     },
   },
   typography: {
     fonts: {
-      heading: '"Space Grotesk", sans-serif',
-      body: '"Inter", sans-serif',
-      mono: '"JetBrains Mono", monospace',
+      heading: geistSans,
+      body: geistSans,
+      mono: 'ui-monospace, SFMono-Regular, Consolas, monospace',
     },
     sizes: {
       xs: '0.75rem',    // 12px
       sm: '0.875rem',   // 14px
+      ui: '0.9375rem',   // 15px
       base: '1rem',     // 16px
       lg: '1.125rem',   // 18px
       xl: '1.25rem',    // 20px
@@ -104,6 +125,7 @@ const defaultDesignTokens = {
     lineHeights: {
       tight: 1.25,
       normal: 1.5,
+      reading: 1.6,
       relaxed: 1.75,
     }
   },
@@ -129,6 +151,7 @@ const defaultDesignTokens = {
     medium: '0 8px 20px',
     hard: '0 12px 28px',
     inner: 'inset 0 2px 4px 0',
+    dialog: '0 14px 44px',
   },
   animation: {
     duration: {
@@ -157,12 +180,12 @@ const defaultDesignTokens = {
     button: {
       paddingX: '1.5rem',
       paddingY: '0.75rem',
-      fontWeight: 700,
+      fontWeight: 600,
       borderRadius: '0.5rem',
       minHeight: '44px',
     },
     card: {
-      borderRadius: '1rem',
+      borderRadius: '14px',
       padding: '1.5rem',
     },
     avatar: {

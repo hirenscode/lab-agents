@@ -32,6 +32,7 @@ export const Card = ({
     soft: tokens.shadows.soft,
     medium: tokens.shadows.medium,
     hard: tokens.shadows.hard,
+    dialog: tokens.shadows.dialog,
   };
 
   // Variant configurations
