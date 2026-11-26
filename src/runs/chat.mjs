@@ -2,7 +2,7 @@ const terminal = new Set(["done", "failed", "killed"]);
 
 export function createAgentChat(database) {
   const turns = database.prepare(`
-    SELECT r.id, r.state, r.task, r.error, r.resume_json
+    SELECT r.id, r.state, r.task, r.error, r.resume_json, r.created_at, r.ended_at
     FROM agent_chat_turns c JOIN runs r ON r.id=c.run_id
     WHERE c.owner_id=? AND c.agent_id=?
     ORDER BY c.run_id DESC LIMIT ?
@@ -46,11 +46,14 @@ export function createAgentChat(database) {
       });
     },
     list(owner, agent) {
-      return turns.all(owner, agent, 40).reverse().map((row) => ({
-        id: row.id, state: row.state, message: row.task, error: row.error,
-        reply: row.state === "done" ? answer(row).reply : "",
-        delegations: delegated.all(row.id, owner),
-      }));
+      return turns.all(owner, agent, 40).reverse().map((row) => {
+        const reply = row.state === "done" ? answer(row).reply : "";
+        return {
+          id: row.id, state: row.state, message: row.task, error: row.error, reply,
+          sentAt: row.created_at, repliedAt: reply ? row.ended_at : null,
+          delegations: delegated.all(row.id, owner),
+        };
+      });
     },
   };
 }

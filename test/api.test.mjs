@@ -153,7 +153,11 @@ test("chat and team membership stay within the signed-in agent owner's account",
   const turn = await send(owner);
   assert.equal(turn.statusCode, 201, turn.body);
   assert.equal((await send(owner)).statusCode, 409);
-  assert.equal((await app.inject({ url: chat, headers: owner })).json()[0].message, "Check NVDA");
+  const [entry] = (await app.inject({ url: chat, headers: owner })).json();
+  assert.equal(entry.message, "Check NVDA");
+  assert.equal(entry.sentAt, turn.json().sentAt);
+  assert.equal(new Date(entry.sentAt).toISOString(), entry.sentAt);
+  assert.equal(entry.repliedAt, null);
   const current = await app.inject({ url: `/api/agents/${saved.json().id}`, headers: owner });
   assert.equal(current.json().config.task, "Coordinate the team");
 });

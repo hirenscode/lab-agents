@@ -428,7 +428,10 @@ export function createRunEngine(database, {
         throw error;
       }
       kick(id);
-      return { id, state: "queued", message: message.trim(), error: null, reply: "", delegations: [] };
+      return {
+        id, state: "queued", message: message.trim(), error: null, reply: "", delegations: [],
+        sentAt: read(id).created_at, repliedAt: null,
+      };
     },
     spawn(userId, agentId, task, { triggerId = null, occurrence = null, defer = false } = {}) {
       const agent = agentWithTools(database, userId, agentId);

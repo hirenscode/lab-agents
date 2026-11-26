@@ -9,13 +9,14 @@ import { createRunEngine } from "../src/runs/engine.mjs";
 import { createPathGuard } from "../src/safety/path-guard.mjs";
 import { createToolRegistry } from "../src/tools/registry.mjs";
 import { createTriggerService } from "../src/triggers/service.mjs";
+import { fakeClock } from "../test-support/fake-clock.mjs";
 import { waitFor } from "../test-support/wait.mjs";
 
 const answer = (content, tool_calls) => ({ message: { content, tool_calls }, usage: { prompt: 2, output: 4 } });
 const call = (id, args) => ({ function: { name: `tool_${id}`, arguments: args } });
 const lastTool = (input) => JSON.parse(input.messages.at(-1).content);
 
-function fixture(t, initialScript) {
+function fixture(t, initialScript, now) {
   const dir = mkdtempSync(join(tmpdir(), "lab-aware-"));
   const shared = join(dir, "share");
   mkdirSync(shared);
@@ -42,7 +43,7 @@ function fixture(t, initialScript) {
       return script(name, input);
     } } };
   } };
-  let engine = createRunEngine(database, { pathGuard, tools, brains });
+  let engine = createRunEngine(database, { pathGuard, tools, brains, now });
   function addTool(id, agent, type, scope = {}, permission = "read") {
     const owner = database.prepare("SELECT owner_id FROM agents WHERE id=?").get(agent).owner_id;
     database.prepare("INSERT INTO tool_instances(id,owner_id,type,name,scope_json,permission,created_at) VALUES(?,?,?,?,?,?,'now')")
@@ -75,7 +76,7 @@ function fixture(t, initialScript) {
       database.close();
       script = next;
       database = openDatabase(filename);
-      engine = createRunEngine(database, { pathGuard, tools, brains });
+      engine = createRunEngine(database, { pathGuard, tools, brains, now });
       engine.start();
     },
   };
@@ -287,4 +288,21 @@ test("a human chats with the same assistant, which delegates by specialty and re
   await f.waiting(second.id, "done");
   assert.deepEqual(f.engine.chat(1, 10).map(({ delegations }) => delegations.map(({ name }) => name)), [["Receiver"], ["Helper"]]);
   assert.equal(f.savedTask(10), "Coordinate the team");
+});
+
+test("chat preserves the distinct send and reply timestamps across restart", async (t) => {
+  const clock = fakeClock("2026-11-26T07:59:58.000Z");
+  const f = fixture(t, () => {
+    clock.advance(5_000);
+    return answer("Here is your reply");
+  }, clock.now);
+  const sent = f.engine.sendChat(1, 10, "Hello");
+  assert.equal(sent.sentAt, "2026-11-26T07:59:58.000Z");
+  assert.equal(sent.repliedAt, null);
+  await f.waiting(sent.id, "done");
+  await f.restart(() => assert.fail("The completed turn should not run again"));
+  const [completed] = f.engine.chat(1, 10);
+  assert.equal(completed.sentAt, sent.sentAt);
+  assert.equal(completed.repliedAt, "2026-11-26T08:00:03.000Z");
+  assert.equal(completed.reply, "Here is your reply");
 });

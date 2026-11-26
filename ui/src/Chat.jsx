@@ -3,6 +3,12 @@ import { Button, Card, Empty, ErrorText, Field, Heading, Status } from "./common
 import { MarkdownAnswer } from "./log-output.mjs";
 import { activeStates, agentAwareTrigger, runLabels } from "./model.mjs";
 
+const chatDateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+
+function ChatTime({ value }) {
+  return value ? <time className="chat-time" dateTime={value}>{chatDateTime.format(new Date(value))}</time> : null;
+}
+
 export function AgentChat({ agent, api, data, go }) {
   const [turns, setTurns] = useState(null);
   const [draft, setDraft] = useState("");
@@ -72,10 +78,12 @@ export function AgentChat({ agent, api, data, go }) {
           {turns.length ? <ol className="chat-thread" aria-label="Chat messages" ref={list}>
             {turns.map((turn) => <li key={turn.id}>
               <div className="chat-message human-message">
-                <strong>You</strong><p>{turn.message}</p>
+                <div className="chat-meta"><strong>You</strong><ChatTime value={turn.sentAt} /></div>
+                <p>{turn.message}</p>
               </div>
               <div className="chat-message">
                 <div className="chat-meta"><strong>{agent.name}</strong>
+                  <ChatTime value={turn.repliedAt} />
                   <a href={`#runs/${turn.id}`}>Run log</a>
                   {turn.state !== "done" && <Status state={turn.state} />}</div>
                 {turn.delegations.map((delegation) => <p className="chat-delegation" key={delegation.id}>

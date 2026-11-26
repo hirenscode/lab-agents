@@ -261,6 +261,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); margi
 .human-message { justify-self: end; width: fit-content; max-width: min(88%, 36rem); background: var(--surface-2); }
 .human-message p { white-space: pre-wrap; margin-top: 5px; }
 .chat-meta { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.chat-time { color: var(--muted); font-size: .78rem; }
 .chat-meta a, .chat-delegation { font-size: .85rem; }
 .chat-delegation { margin: 6px 0; color: var(--muted); }
 .chat-message .completed-answer { margin-top: 8px; }
