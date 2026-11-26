@@ -127,3 +127,33 @@ test("login rate limit and cross-origin login reject invalid requests", async (t
   for (let i = 0; i < 5; i++) assert.equal((await app.inject(attempt)).statusCode, 401);
   assert.equal((await app.inject(attempt)).statusCode, 429);
 });
+
+test("chat and team membership stay within the signed-in agent owner's account", async (t) => {
+  const { app } = appFixture(t, await fakeDsm(t));
+  const owner = await login(app, "owner");
+  const other = await login(app, "other");
+  const create = (headers, payload) => app.inject({ method: "POST", url: "/api/agents", headers, payload });
+  const market = await create(owner, { name: "MarketWatcher", task: "Check closing prices" });
+  const marketId = market.json().id;
+  assert.equal((await create(owner, { ...agent, teamIds: [marketId] })).json().code, "agent_message_denied");
+  const awareness = await app.inject({ method: "POST", url: `/api/agents/${marketId}/triggers`, headers: owner,
+    payload: { kind: "agent_aware", enabled: true, spec: { mode: "question" } } });
+  assert.equal(awareness.statusCode, 201, awareness.body);
+  assert.equal((await create(other, { ...agent, teamIds: [marketId] })).json().code, "agent_message_denied");
+  const saved = await create(owner, { name: "Executive Assistant", task: "Coordinate the team", teamIds: [marketId] });
+  assert.equal(saved.statusCode, 201, saved.body);
+  assert.deepEqual(saved.json().config.teamIds, [marketId]);
+
+  const chat = `/api/agents/${saved.json().id}/chat`;
+  const send = (headers) => app.inject({ method: "POST", url: chat, headers, payload: { message: "Check NVDA" } });
+  assert.equal((await send(other)).statusCode, 404);
+  assert.equal((await send({ cookie: owner.cookie })).statusCode, 403);
+  assert.equal((await app.inject({ url: chat, headers: other })).statusCode, 404);
+  assert.deepEqual((await app.inject({ url: chat, headers: owner })).json(), []);
+  const turn = await send(owner);
+  assert.equal(turn.statusCode, 201, turn.body);
+  assert.equal((await send(owner)).statusCode, 409);
+  assert.equal((await app.inject({ url: chat, headers: owner })).json()[0].message, "Check NVDA");
+  const current = await app.inject({ url: `/api/agents/${saved.json().id}`, headers: owner });
+  assert.equal(current.json().config.task, "Coordinate the team");
+});

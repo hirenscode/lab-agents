@@ -7,7 +7,7 @@ import { createAgentStore, identifier } from "./agents.mjs";
 const failures = {
   unauthorized: 401, bad_credentials: 401, otp_required: 401, otp_wrong: 401, otp_enforced: 401,
   account_disabled: 403, account_denied: 403, ip_blocked: 403, csrf_denied: 403, forbidden: 403, local_denied: 403,
-  dsm_unavailable: 503, rate_limited: 429, not_found: 404, in_use: 409, file_conflict: 409, permission_denied: 403,
+  dsm_unavailable: 503, rate_limited: 429, not_found: 404, in_use: 409, chat_busy: 409, file_conflict: 409, permission_denied: 403,
 };
 
 export function installApi(app, services, config, now) {
@@ -141,6 +141,10 @@ export function installApi(app, services, config, now) {
       triggers.remove(user.id, identifier(req.params.id), identifier(req.params.triggerId));
       return reply.code(204).send();
     });
+    route("GET", "/agents/:id/chat", (req, _reply, { engine, user }) =>
+      engine.chat(user.id, identifier(req.params.id)));
+    route("POST", "/agents/:id/chat", (req, reply, { engine, user }) =>
+      reply.code(201).send(engine.sendChat(user.id, identifier(req.params.id), req.body?.message)));
     route("POST", "/agents/:id/runs", (req, reply, { engine, user }) =>
       reply.code(201).send(engine.spawn(user.id, identifier(req.params.id), req.body?.task)));
     route("GET", "/runs", (req, _reply, { engine, user }) =>

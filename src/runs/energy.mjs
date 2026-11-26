@@ -24,7 +24,7 @@ function cost(value) {
   return Buffer.byteLength(JSON.stringify(value));
 }
 
-export function trimMessages(messages, contextTokens, tools = []) {
+export function trimMessages(messages, contextTokens, tools = [], history = []) {
   const groups = [];
   for (const message of messages) {
     if (message.role === "tool") {
@@ -67,5 +67,15 @@ export function trimMessages(messages, contextTokens, tools = []) {
     kept.unshift(...group);
     remaining -= bytes;
   }
+  const previousTurns = [];
+  for (const pair of history.toReversed()) {
+    const bytes = cost(pair);
+    if (bytes > remaining) break;
+    previousTurns.unshift(...pair);
+    remaining -= bytes;
+  }
+  // Chat history belongs before the current task and after the system message.
+  const taskIndex = essential[0]?.role === "system" ? 1 : 0;
+  essential.splice(taskIndex, 0, ...previousTurns);
   return [...essential, ...kept];
 }

@@ -5,6 +5,7 @@ import { prepareQuarantineProposal } from "../safety/quarantine.mjs";
 import { createUrlGuard, normalizeAllowedDomains } from "../safety/url-guard.mjs";
 import { openScopedFile, scanCandidates } from "./files.mjs";
 import { verifyDuplicatePair } from "../duplicates/scan.mjs";
+import { portfolioAtClose } from "./portfolio.mjs";
 import { lookupWeather, weatherArgsSchema } from "./weather.mjs";
 
 const string = { type: "string", minLength: 1 };
@@ -78,6 +79,15 @@ export function createToolRegistry({ pathGuard, dataDir, fetchAllowed = createUr
           await file.close();
         }
       },
+    },
+    {
+      id: "portfolio_close", permission: "read", scopeSchema: mountScope,
+      argsSchema: object({ symbol: { ...string, maxLength: 15 }, date: {
+        ...string, maxLength: 10, description: "Optional exact market date as YYYY-MM-DD. Set this for a request about today's close.",
+      } }, ["symbol"]),
+      describe: () => "Read the U.S. stock close and calculate unrealized USD profit or loss from closes.csv and holdings.csv. " +
+        "Check tradingDate and status. A missing close or holding cannot be estimated.",
+      run(args, { scope }, signal) { return portfolioAtClose(args, pathGuard, scope, signal); },
     },
     {
       id: "web_fetch", permission: "read", scopeSchema: object({

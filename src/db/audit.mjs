@@ -15,6 +15,9 @@ export function recordAudit(database, event, now = () => new Date()) {
     case "tool_call":
       detail.toolInstanceId = id(event.toolInstanceId);
       break;
+    case "agent_message":
+      detail.recipientId = id(event.recipientId);
+      break;
     case "approval":
       detail.approvalId = id(event.approvalId);
       if (!["approved", "rejected"].includes(event.decision)) {

@@ -61,6 +61,12 @@ function fixture(t, initialScript) {
   });
   return {
     shared, addTool, awareness,
+    profile(id, settings) {
+      database.prepare("UPDATE agents SET config_json=? WHERE id=?").run(JSON.stringify(settings), id);
+    },
+    savedTask(id) {
+      return database.prepare("SELECT json_extract(config_json, '$.task') AS task FROM agents WHERE id=?").get(id).task;
+    },
     get engine() { return engine; },
     waiting(id, state) { return waitFor(() => { const row = engine.get(1, id); return row.state === state && row; }); },
     messages() { return database.prepare("SELECT * FROM agent_messages ORDER BY id").all(); },
@@ -239,4 +245,46 @@ test("a web result is marked web-derived and blocks a later file-changing delega
   assert.equal(f.messages().length, 1);
   assert.equal(outputs[0].source, "web");
   assert.match(outputs[1].error, /web access with file-changing tools/);
+});
+
+test("a human chats with the same assistant, which delegates by specialty and remembers completed turns", async (t) => {
+  const f = fixture(t, (agent, input) => {
+    const last = input.messages.at(-1);
+    if (agent === "Receiver") {
+      if (last.role !== "tool") return answer("", [call(21, { symbol: "NVDA", date: "2026-11-25" })]);
+      const position = lastTool(input);
+      assert.equal(position.status, "ok");
+      return answer(`NVDA closed at $${position.closeUsd}. ${position.shares} shares, unrealized P/L $${position.unrealizedProfitLossUsd}.`);
+    }
+    if (agent === "Helper") return answer("The housing update is available for the configured area.");
+    if (last.role === "tool") return answer(lastTool(input).reply);
+    const market = input.tools.find(({ function: fn }) => fn.description.includes("Daily stock closes"));
+    const housing = input.tools.find(({ function: fn }) => fn.description.includes("Housing inventory"));
+    assert.ok(market && housing);
+    if (last.content === "What about housing?") {
+      assert.ok(input.messages.some(({ role, content }) => role === "assistant" && content.includes("unrealized P/L")));
+      return answer("", [call("teammate_30", { message: "What about housing?" })]);
+    }
+    assert.equal(last.content, "What was the NVDA close and our profit or loss?");
+    return answer("", [call("teammate_20", { message: last.content })]);
+  });
+  f.profile(10, { task: "Coordinate the team", teamIds: [20, 30] });
+  f.profile(20, { task: "Update the spreadsheet daily", description: "Daily stock closes and portfolio cost basis." });
+  f.profile(30, { task: "Track local housing", description: "Housing inventory, sales prices and days on market." });
+  f.awareness(20, "question");
+  f.awareness(30, "question");
+  f.addTool(21, 20, "portfolio_close", { mountId: "share" });
+  writeFileSync(join(f.shared, "closes.csv"), "symbol,date,close_usd\nNVDA,2026-11-25,120.50\n");
+  writeFileSync(join(f.shared, "holdings.csv"), "symbol,as_of,shares,cost_basis_usd\nNVDA,2026-11-25,10,1000\n");
+  const first = f.engine.sendChat(1, 10, "What was the NVDA close and our profit or loss?");
+  assert.throws(() => f.engine.sendChat(1, 10, "Double submit"), { code: "chat_busy" });
+  assert.throws(() => f.engine.chat(2, 10), { code: "not_found" });
+  await f.waiting(first.id, "done");
+  const [turn] = f.engine.chat(1, 10);
+  assert.equal(turn.reply, "NVDA closed at $120.50. 10 shares, unrealized P/L $205.00.");
+  assert.deepEqual(turn.delegations.map(({ name, state }) => ({ name, state })), [{ name: "Receiver", state: "done" }]);
+  const second = f.engine.sendChat(1, 10, "What about housing?");
+  await f.waiting(second.id, "done");
+  assert.deepEqual(f.engine.chat(1, 10).map(({ delegations }) => delegations.map(({ name }) => name)), [["Receiver"], ["Helper"]]);
+  assert.equal(f.savedTask(10), "Coordinate the team");
 });

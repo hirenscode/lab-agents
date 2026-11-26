@@ -60,6 +60,7 @@ export function Agents({ api, data, refresh, go, act }) {
             {scheduled && awareness?.enabled && <small className="cell-caption">Agent Aware</small>}</td>
           <td data-label="Tools" className="muted">{agent.tools.map(({ name }) => name).join(", ") || "None"}</td>
           <td data-label="Actions"><div className="row-actions">
+            <a href={`#chat/${agent.id}`}>Chat</a>
             {run && <a href={`#runs/${run.id}`}>Run log</a>}
             {active ? <Button variant="danger" onClick={() => act(async () => {
               await api(`/runs/${run.id}/kill`, { method: "POST" }); await refresh();
@@ -97,6 +98,7 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
     brainId: agent?.brain_pref ?? "", model: agent?.config.model ?? "", ifUnavailable: agent?.config.ifUnavailable ?? "fallback",
     energy: Object.fromEntries(energyFields.map(([key, , fallback]) => [key, agent?.config.energy?.[key] ?? fallback])),
     toolIds: agent?.tools.map(({ id }) => id) ?? [],
+    teamIds: agent?.config.teamIds ?? [],
     trigger: trigger?.kind ?? "manual", once: dateInput(trigger?.spec.at), minutes: trigger?.spec.minutes ?? 30,
     time: trigger?.spec.time ?? "02:00", timeZone: trigger?.spec.timeZone ?? localZone,
     days: trigger?.spec.days ?? [0, 1, 2, 3, 4, 5, 6], mountId: trigger?.spec.mountId ?? "",
@@ -114,6 +116,9 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
     if (triggerFields.has(key)) setTriggerDirty(true);
     setForm((previous) => ({ ...previous, [key]: value }));
   };
+  const team = data.agents.filter(({ id }) => id !== agent?.id &&
+    (form.teamIds.includes(id) || agentAwareTrigger(data.triggers[id])?.enabled));
+  const teamSize = form.teamIds.length + form.toolIds.length;
   const currentBrain = data.brains.find(({ id }) => String(id) === String(form.brainId));
   const matching = form.toolIds.map((id) => data.tools.find((tool) => tool.id === id)).filter(Boolean);
 
@@ -126,7 +131,7 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
       const definition = makeTrigger(form.trigger, form);
       const body = { name: form.name, description: form.description, task: form.task,
         brainId: form.brainId ? Number(form.brainId) : null, model: form.model, ifUnavailable: form.ifUnavailable,
-        toolIds: form.toolIds, energy: Object.fromEntries(Object.entries(form.energy).map(([key, val]) => [key, Number(val)])) };
+        toolIds: form.toolIds, teamIds: form.teamIds, energy: Object.fromEntries(Object.entries(form.energy).map(([key, val]) => [key, Number(val)])) };
       const saved = await api(savedId ? `/agents/${savedId}` : "/agents", { method: savedId ? "PUT" : "POST", body });
       setSavedId(saved.id);
       if (!savedTrigger || triggerDirty) {
@@ -253,8 +258,28 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
         <p className="muted">File moves require your approval.</p>
       </Card>
       <Card className="panel">
+        <h2>Team</h2>
+        <p className="muted">Choose agents this agent can delegate to. Their descriptions tell it who handles each request.</p>
+        {team.length === 0 && <p className="muted">Enable Agent Aware on another agent to add it to this team.</p>}
+        {team.map((member) => {
+          const chosen = form.teamIds.includes(member.id);
+          const enabled = agentAwareTrigger(data.triggers[member.id])?.enabled;
+          return <label className="checkbox team-member" key={member.id}>
+            <input type="checkbox" checked={chosen} disabled={!chosen && teamSize >= 8}
+              onChange={(event) => set("teamIds", event.target.checked
+                ? [...form.teamIds, member.id] : form.teamIds.filter((id) => id !== member.id))} />
+            <span><strong>{member.name}</strong>
+              <small>{enabled ? member.config.description || member.config.task : "Agent Aware is off"}</small></span>
+          </label>;
+        })}
+        {form.teamIds.filter((id) => !team.some((member) => member.id === id)).map((id) =>
+          <Button key={id} onClick={() => set("teamIds", form.teamIds.filter((member) => member !== id))}>
+            Remove unavailable teammate #{id}
+          </Button>)}
+      </Card>
+      <Card className="panel">
         <div className="card-top"><h2>Tools for this agent</h2>
-          <Button variant="primary" onClick={() => setToolPanel(true)} disabled={form.toolIds.length >= 8}>＋ Add tool</Button></div>
+          <Button variant="primary" onClick={() => setToolPanel(true)} disabled={teamSize >= 8}>＋ Add tool</Button></div>
         {matching.length ? <div className="agent-tools">{matching.map((tool) => <div className="list-row" key={tool.id}>
           <div><strong>{tool.name}</strong><p>{tool.description}</p></div><div className="actions">
             <Button onClick={() => setToolPanel(tool)}>Edit limits</Button>

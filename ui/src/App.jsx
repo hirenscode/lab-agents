@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createApi } from "./api.mjs";
+import { AgentChat } from "./Chat.jsx";
 import { AgentEditor, AgentHistory, Agents } from "./Agents.jsx";
 import { Button, Card, ErrorText, Field, Heading, Status } from "./common.jsx";
 import { ConfigProvider } from "./hexagon/utils/ConfigProvider.jsx";
@@ -111,7 +112,8 @@ function Console({ session, onLogout, theme, switchTheme }) {
   if (data) {
     const common = { api, data, refresh, go: navigate, act };
     const agent = data.agents.find(({ id }) => String(id) === selection);
-    if (section === "tools") view = <ToolLibrary {...common} />;
+    if (section === "chat") view = <AgentChat key={selection ?? "picker"} agent={agent} {...common} />;
+    else if (section === "tools") view = <ToolLibrary {...common} />;
     else if (section === "brains") view = <Brains {...common} user={session.user} />;
     else if (section === "runs" && /^\d+$/.test(selection ?? "")) view = <RunView key={selection} id={selection} {...common} />;
     else if (section === "agents" && selection === "new") view = <AgentEditor key="new" {...common} />;
@@ -126,7 +128,7 @@ function Console({ session, onLogout, theme, switchTheme }) {
     <header className="top-bar"><div className="top-inner">
       <Logo />
       <nav className="main-nav" aria-label="Main navigation">
-        {[["agents", "Agents"], ["tools", "Tools"], ["brains", "Brains"]].map(([key, label]) =>
+        {[["chat", "Chat"], ["agents", "Agents"], ["tools", "Tools"], ["brains", "Brains"]].map(([key, label]) =>
           <a key={key} href={"#" + key} aria-current={mainMenu === key ? "page" : undefined}>{label}</a>)}
       </nav>
       <div className="top-right">

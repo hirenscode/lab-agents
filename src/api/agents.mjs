@@ -1,5 +1,6 @@
 import { SafetyError } from "../errors.mjs";
 import { agentWithTools } from "../runs/engine.mjs";
+import { receivingAgent } from "../runs/agent-messages.mjs";
 import { energySettings } from "../runs/energy.mjs";
 import { assertToolMix } from "../tools/registry.mjs";
 
@@ -23,7 +24,7 @@ export function createAgentStore(database, brains, now) {
   const get = (owner, id) => agentWithTools(database, owner, id);
   function save(ownerId, input, id, { transaction = true } = {}) {
     if (!input || typeof input !== "object") bad("Enter an agent");
-    if (id !== undefined) get(ownerId, id);
+    const existing = id === undefined ? null : get(ownerId, id);
     const name = text(input.name, 80, "name");
     const description = text(input.description, 300, "description", true);
     const task = text(input.task, 4000, "task");
@@ -32,13 +33,21 @@ export function createAgentStore(database, brains, now) {
     if (brainId !== null && !brains.get(brainId)) bad("Select a registered brain");
     const ifUnavailable = input.ifUnavailable ?? "fallback";
     if (!["wait", "skip", "fallback"].includes(ifUnavailable)) bad("Select a brain fallback policy");
-    const config = { description, task, model, ifUnavailable, energy: energySettings(input.energy) };
+    const roster = input.teamIds ?? existing?.config.teamIds ?? [];
+    if (!Array.isArray(roster) || roster.length > 8) bad("Choose up to eight teammates");
+    const teamIds = [...new Set(roster.map(identifier))];
+    for (const member of teamIds) {
+      if (id === member) bad("An agent cannot be its own teammate");
+      if (!existing?.config.teamIds?.includes(member)) receivingAgent(database, ownerId, member);
+    }
+    const config = { description, task, model, ifUnavailable, energy: energySettings(input.energy), teamIds };
     const requested = input.toolIds ?? [];
     if (!Array.isArray(requested) || requested.length > 8) bad("Choose up to eight saved tools");
     const ids = [...new Set(requested.map(identifier))];
     const select = database.prepare("SELECT id,type,permission FROM tool_instances WHERE id=? AND owner_id=?");
     const tools = ids.map((item) => select.get(item, ownerId));
     if (tools.some((tool) => !tool)) bad("Select tool instances you own");
+    if (tools.length + teamIds.length > 8) bad("Choose up to eight tools and teammates in total");
     assertToolMix(tools);
 
     if (transaction) database.exec("BEGIN IMMEDIATE");

@@ -30,7 +30,7 @@ function fixture(t) {
 
 test("tool registry exposes versioned types and validates scopes and arguments", async (t) => {
   const { registry, fs, tool } = fixture(t);
-  assert.deepEqual(registry.list().map(({ id }) => id), ["datetime", "disk_status", "file_reader", "web_fetch", "weather", "dup_finder", "file_mover", "agent_message", "history_search", "personality_proposal"]);
+  assert.deepEqual(registry.list().map(({ id }) => id), ["datetime", "disk_status", "file_reader", "portfolio_close", "web_fetch", "weather", "dup_finder", "file_mover", "agent_message", "history_search", "personality_proposal"]);
   assert.ok(registry.list().every(({ version }) => version === 1));
   assert.throws(() => registry.instance(tool("unknown")));
   assert.throws(() => registry.instance(tool("file_reader", { ...fs, folder: "../" })));
@@ -82,4 +82,27 @@ test("duplicate candidate scan streams progress and obeys abort", async (t) => {
   for (const config of cases) {
     await assert.rejects(registry.run(config, {}, {}, kill.signal), /killed/);
   }
+});
+
+test("portfolio reports exact market dates and computes fractional positions across lots", async (t) => {
+  const { registry, dataDir, fs, tool } = fixture(t);
+  writeFileSync(join(dataDir, "docs", "closes.csv"), [
+    '"symbol","date","close_usd"', 'NVDA,2026-11-23,80', 'NVDA,2026-11-24,100.555', 'OTHER,2026-11-25,20',
+  ].join("\r\n"));
+  writeFileSync(join(dataDir, "docs", "holdings.csv"), [
+    "symbol,as_of,shares,cost_basis_usd", "NVDA,2026-11-23,10,900", "NVDA,2026-11-24,1.5,160", "NVDA,2026-11-24,0.75,90",
+  ].join("\n"));
+  const instance = tool("portfolio_close", fs);
+  const current = await registry.run(instance, { symbol: "nvda" });
+  assert.equal(current.tradingDate, "2026-11-24");
+  assert.equal(current.closeUsd, "100.555");
+  assert.equal(current.shares, "2.25");
+  assert.equal(current.costBasisUsd, "250.00");
+  assert.equal(current.marketValueUsd, "226.25");
+  assert.equal(current.unrealizedProfitLossUsd, "-23.75");
+  assert.deepEqual(await registry.run(instance, { symbol: "NVDA", date: "2026-11-25" }), {
+    symbol: "NVDA", requestedDate: "2026-11-25", latestAvailableDate: "2026-11-24", status: "close_missing",
+  });
+  assert.equal((await registry.run(instance, { symbol: "OTHER" })).status, "holdings_missing");
+  await assert.rejects(registry.run(instance, { symbol: "NVDA", date: "2026-02-30" }), { code: "portfolio_data" });
 });
