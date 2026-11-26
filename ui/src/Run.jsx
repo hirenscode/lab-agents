@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Card, Empty, ErrorText, Heading, Status } from "./common.jsx";
 import { activeStates, completedStates, formatDate, runLabels } from "./model.mjs";
+import { appendLogEvent, filterLog, logFilters } from "./run-log.mjs";
+
+const logLabels = { delta: "Response", weather_data: "Weather source" };
 
 function eventText(event) {
   const payload = event.payload;
@@ -8,12 +11,14 @@ function eventText(event) {
     Weather by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>
     {" · Location data by "}<a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
   </>;
-  if (event.kind === "delta") return payload.text;
+  if (event.kind === "delta" || payload.result) {
+    const text = event.kind === "delta" ? payload.text : payload.result;
+    return payload.truncated ? text + "\n\n[Response truncated]" : text;
+  }
   if (event.kind === "tool_call") return payload.tool;
   if (event.kind === "progress") return [payload.phase, `${payload.scanned ?? 0} scanned`,
     payload.hashed !== undefined && `${payload.hashed} hashed`].filter(Boolean).join(" · ");
   if (payload.error) return payload.error;
-  if (payload.result) return payload.result;
   if (payload.skipped) return "Skipped because the brain was unavailable";
   if (payload.model) return payload.model;
   if (payload.approvalId) return `Approval #${payload.approvalId}`;
@@ -25,6 +30,7 @@ export function RunView({ id, api, data, refresh }) {
   const [run, setRun] = useState(null);
   const [events, setEvents] = useState([]);
   const [frozen, setFrozen] = useState(null);
+  const [filter, setFilter] = useState("key");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [clock, setClock] = useState(Date.now());
@@ -43,7 +49,7 @@ export function RunView({ id, api, data, refresh }) {
         const event = JSON.parse(message.data);
         if (!live || recent.current >= event.id) return;
         recent.current = event.id;
-        setEvents((previous) => [...previous, event].slice(-350));
+        setEvents((previous) => appendLogEvent(previous, event));
         if (event.kind !== "delta" && event.kind !== "progress") void update();
         if (completedStates.has(event.kind)) source.close();
       } catch {}
@@ -74,7 +80,8 @@ export function RunView({ id, api, data, refresh }) {
   const elapsed = run.started_at ? Math.max(0, Math.floor(((run.ended_at ? Date.parse(run.ended_at) : clock)
     - Date.parse(run.started_at)) / 1000)) : 0;
   const tokens = (run.tokens?.prompt ?? 0) + (run.tokens?.output ?? 0);
-  const shown = frozen ?? events;
+  const log = frozen ?? events;
+  const shown = filterLog(log, filter);
 
   return <>
     <Heading title={agent?.name ?? `Run #${run.id}`} back={{ href: "#agents", label: "Agents" }}
@@ -86,14 +93,25 @@ export function RunView({ id, api, data, refresh }) {
     <ErrorText message={error || run.error} />
     <div className="run-grid">
       <Card className="panel log-panel">
-        <div className="card-top"><h2>Live log</h2>{frozen && <Status state="idle">Paused</Status>}</div>
+        <div className="card-top log-header">
+          <h2>Live log</h2>
+          <div className="log-controls">
+            {frozen && <Status state="idle">Paused</Status>}
+            <label className="log-filter">Show
+              <select aria-label="Log filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+                {Object.entries(logFilters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          </div>
+        </div>
         {shown.length ? <ol className="log-list" aria-label="Run events">
           {shown.map((event) => <li key={event.id}>
             <time dateTime={event.ts}>{new Date(event.ts).toLocaleTimeString()}</time>
-            <strong>{runLabels[event.kind] ?? (event.kind === "weather_data" ? "Weather source" : event.kind.replaceAll("_", " "))}</strong>
-            <span>{eventText(event)}</span>
+            <strong>{runLabels[event.kind] ?? logLabels[event.kind] ?? event.kind.replaceAll("_", " ")}</strong>
+            <span className="log-text">{eventText(event)}</span>
           </li>)}
-        </ol> : <Empty title="Waiting for events">The run log will appear here.</Empty>}
+        </ol> : log.length ? <Empty title="No matching events" /> :
+          <Empty title="Waiting for events">The run log will appear here.</Empty>}
       </Card>
       <div className="stack">
         <Card className="panel energy">

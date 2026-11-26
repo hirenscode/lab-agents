@@ -1,0 +1,72 @@
+import { activeStates, completedStates } from "./model.mjs";
+
+export const logFilters = {
+  key: "Key events",
+  status: "Run status",
+  tools: "Tools and approvals",
+  output: "Model output",
+  all: "All events",
+};
+
+const statuses = new Set([...activeStates, ...completedStates]);
+const toolEvents = new Set(["tool_call", "progress", "weather_data", "awaiting_approval"]);
+const maxRows = 350;
+const maxResponseLength = 16_000;
+
+export function appendLogEvent(rows, event) {
+  if (event.kind !== "delta") return [...rows, event].slice(-maxRows);
+  const fragment = event.payload.text;
+  if (typeof fragment !== "string" || !fragment) return rows;
+
+  const previous = rows.at(-1);
+  const continuing = previous?.kind === "delta";
+  if (continuing && previous.payload.truncated) return rows;
+  const text = continuing ? previous.payload.text : "";
+  const remaining = maxResponseLength - text.length;
+  const response = {
+    ...(continuing ? previous : event),
+    payload: { text: text + fragment.slice(0, remaining), truncated: fragment.length > remaining },
+  };
+  return continuing ? [...rows.slice(0, -1), response] : [...rows, response].slice(-maxRows);
+}
+
+function matchesFilter(event, filter) {
+  const { kind, payload } = event;
+  const tool = toolEvents.has(kind) || Boolean(payload.approvalId);
+  switch (filter) {
+    case "all": return true;
+    case "status": return statuses.has(kind);
+    case "tools": return tool;
+    case "output": return kind === "delta" || kind === "done";
+    default: return statuses.has(kind) || (tool && kind !== "progress");
+  }
+}
+
+export function filterLog(rows, filter) {
+  const visible = [];
+  for (const [index, event] of rows.entries()) {
+    if (!matchesFilter(event, filter)) continue;
+    if (event.kind !== "done") {
+      visible.push(event);
+      continue;
+    }
+
+    const previous = rows[index - 1];
+    const streamed = previous?.kind === "delta" && !event.payload.skipped ? previous.payload : null;
+    const result = event.payload.result ?? "";
+    const covered = streamed && streamed.text.startsWith(result);
+    if (filter === "output" && (!result || covered)) continue;
+
+    const useStream = filter === "key" && covered;
+    const hideResult = filter === "status" || (filter === "all" && covered);
+    visible.push({
+      ...event,
+      payload: {
+        ...event.payload,
+        result: hideResult ? "" : useStream ? streamed.text : result,
+        truncated: Boolean(useStream && streamed.truncated),
+      },
+    });
+  }
+  return visible;
+}
