@@ -27,12 +27,12 @@ test("log filters separate statuses, tools, progress, and multi-turn model outpu
   assert.deepEqual(kinds("key"), ["queued", "running", "tool_call", "weather_data", "awaiting_approval", "queued", "done"]);
   assert.deepEqual(kinds("status"), ["queued", "running", "awaiting_approval", "queued", "done"]);
   assert.deepEqual(kinds("tools"), ["tool_call", "progress", "weather_data", "awaiting_approval", "queued"]);
-  assert.deepEqual(kinds("output"), ["delta", "delta"]);
-  assert.deepEqual(kinds("all"), rows.map(({ kind }) => kind));
+  assert.deepEqual(kinds("output"), ["delta", "done"]);
+  assert.deepEqual(kinds("all"), ["queued", "running", "delta", "tool_call", "progress", "weather_data", "awaiting_approval", "queued", "done"]);
   assert.equal(filterLog(rows, "key").at(-1).payload.result, "Clear skies.");
   assert.equal(filterLog(rows, "status").at(-1).payload.result, "");
-  assert.equal(filterLog(rows, "all").at(-1).payload.result, "");
-  assert.deepEqual(filterLog(rows, "output").map(({ payload }) => payload.text), ["Checking.", "Clear skies."]);
+  assert.equal(filterLog(rows, "all").at(-1).payload.result, "Clear skies.");
+  assert.deepEqual(filterLog(rows, "output").map(({ payload }) => payload.text ?? payload.result), ["Checking.", "Clear skies."]);
 });
 
 test("final answers remain available when a run has only a completion result or a legacy summary", () => {
@@ -42,7 +42,7 @@ test("final answers remain available when a run has only a completion result or 
 
   const streamed = [delta(1, "Full answer\nSecond paragraph"), event(2, "done", { summary: "legacy summary" })];
   assert.equal(filterLog(streamed, "key").at(-1).payload.result, "Full answer\nSecond paragraph");
-  assert.equal(filterLog(streamed, "output").length, 1);
+  assert.deepEqual(filterLog(streamed, "output").map(({ kind }) => kind), ["done"]);
 
   const skipped = [delta(1, "Partial answer"), event(2, "done", { skipped: true })];
   assert.equal(filterLog(skipped, "key")[0].payload.result, "");
@@ -57,4 +57,20 @@ test("long streams retain early activity and bound the response block", () => {
   assert.deepEqual(rows.map(({ kind }) => kind), ["queued", "tool_call", "delta"]);
   assert.equal(rows[2].payload.text.length, 16_000);
   assert.equal(rows[2].payload.truncated, true);
+});
+
+test("the completion replaces its matching streamed block in each output-bearing filter", () => {
+  const early = delta(1, "**Checking the weather**");
+  const checked = event(2, "tool_call", { tool: "Weather" });
+  const finalText = "**Forecast**\n\n- Clear skies";
+  const partial = delta(3, finalText.slice(0, 12));
+  assert.equal(filterLog([early, checked, partial], "output").at(-1).kind, "delta");
+
+  for (const filter of ["key", "output", "all"]) {
+    const done = filterLog([early, checked, partial, event(4, "done", { result: finalText })], filter);
+    assert.equal(done.at(-1).kind, "done");
+    assert.equal(done.at(-1).payload.result, finalText);
+    assert.equal(done.some(({ id }) => id === partial.id), false);
+    assert.equal(done.some(({ id }) => id === early.id), filter !== "key");
+  }
 });

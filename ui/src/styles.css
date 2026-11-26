@@ -152,11 +152,33 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); margi
 .log-filter { color: var(--muted); font-size: .82rem; }
 .log-filter select { width: auto; min-height: 34px; padding: 5px 9px; }
 .log-list { list-style: none; margin: 16px 0 0; padding: 0; max-height: 55vh; overflow: auto; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; }
-.log-list li { display: grid; grid-template-columns: 95px 105px minmax(0, 1fr); gap: 8px; padding: 8px 10px; font: .8rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
-.log-list li + li { border-top: 1px solid var(--line); }
-.log-list time { color: var(--muted); white-space: nowrap; }
-.log-list strong { color: var(--accent-text); }
-.log-text { white-space: pre-wrap; }
+.log-list > li { display: grid; grid-template-columns: 95px 105px minmax(0, 1fr); gap: 8px; padding: 8px 10px; font: .8rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
+.log-list > li + li { border-top: 1px solid var(--line); }
+.log-list > li > time { color: var(--muted); white-space: nowrap; }
+.log-list > li > strong { color: var(--accent-text); }
+.log-text { min-width: 0; white-space: pre-wrap; }
+.log-list > .completed-log-row > .log-text { grid-column: 1 / -1; }
+.completed-answer {
+  padding: 10px 4px 4px; border-top: 1px solid var(--line);
+  color: var(--text); font: .9rem/1.6 system-ui, sans-serif; white-space: normal;
+}
+.completed-answer > * { margin: 0 0 .75em; }
+.completed-answer > :last-child { margin-bottom: 0; }
+.completed-answer :is(h3, h4, h5, h6) { margin-top: 1em; }
+.completed-answer > :first-child { margin-top: 0; }
+.completed-answer :is(ul, ol) { padding-inline-start: 1.5em; }
+.completed-answer li + li { margin-top: .2em; }
+.completed-answer li > p { margin: .3em 0; }
+.completed-answer a { text-decoration: underline; text-underline-offset: .15em; }
+.completed-answer :not(pre) > code { padding: .15em .35em; border-radius: 4px; background: var(--chip-quiet-bg); }
+.completed-answer pre, .answer-table { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.completed-answer pre { padding: .75em; background: var(--surface); white-space: pre; overflow-wrap: normal; }
+.completed-answer :is(pre, .answer-table):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.completed-answer blockquote { padding-inline-start: .8em; border-inline-start: 3px solid var(--line-strong); color: var(--muted); }
+.completed-answer table { width: 100%; border-collapse: collapse; }
+.completed-answer :is(th, td) { padding: .45em .65em; text-align: start; border: 1px solid var(--line); }
+.completed-answer th { background: var(--chip-quiet-bg); }
+.completed-answer hr { border: 0; border-top: 1px solid var(--line); }
 .meter { display: grid; gap: 5px; margin: 10px 0; font-size: .84rem; }
 .meter span { display: flex; justify-content: space-between; gap: 6px; }
 .meter b { font-weight: 650; }
@@ -211,8 +233,8 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); margi
 }
 @media (max-width: 480px) {
   .form-grid:not(.energy-fields), .tool-grid { grid-template-columns: 1fr; }
-  .log-list li { grid-template-columns: 82px minmax(0, 1fr); }
-  .log-list li > span { grid-column: 1 / -1; }
+  .log-list > li { grid-template-columns: 82px minmax(0, 1fr); }
+  .log-list > li > .log-text { grid-column: 1 / -1; }
   .list-row { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0ms !important; } }

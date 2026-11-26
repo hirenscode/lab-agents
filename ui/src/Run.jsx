@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card, Empty, ErrorText, Heading, Status } from "./common.jsx";
 import { activeStates, completedStates, formatDate, runLabels } from "./model.mjs";
+import { LogOutput } from "./log-output.mjs";
 import { appendLogEvent, filterLog, logFilters } from "./run-log.mjs";
 
 const logLabels = { delta: "Response", weather_data: "Weather source" };
@@ -11,10 +12,7 @@ function eventText(event) {
     Weather by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>
     {" · Location data by "}<a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
   </>;
-  if (event.kind === "delta" || payload.result) {
-    const text = event.kind === "delta" ? payload.text : payload.result;
-    return payload.truncated ? text + "\n\n[Response truncated]" : text;
-  }
+  if (event.kind === "delta" || (event.kind === "done" && payload.result)) return <LogOutput event={event} />;
   if (event.kind === "tool_call") return payload.tool;
   if (event.kind === "progress") return [payload.phase, `${payload.scanned ?? 0} scanned`,
     payload.hashed !== undefined && `${payload.hashed} hashed`].filter(Boolean).join(" · ");
@@ -35,6 +33,8 @@ export function RunView({ id, api, data, refresh }) {
   const [busy, setBusy] = useState(false);
   const [clock, setClock] = useState(Date.now());
   const recent = useRef(0);
+  const log = frozen ?? events;
+  const shown = useMemo(() => filterLog(log, filter), [log, filter]);
   const agent = run && data.agents.find((entry) => entry.id === run.agent_id);
   const brain = run && data.brains.find((entry) => entry.id === run.brain_id);
 
@@ -80,8 +80,6 @@ export function RunView({ id, api, data, refresh }) {
   const elapsed = run.started_at ? Math.max(0, Math.floor(((run.ended_at ? Date.parse(run.ended_at) : clock)
     - Date.parse(run.started_at)) / 1000)) : 0;
   const tokens = (run.tokens?.prompt ?? 0) + (run.tokens?.output ?? 0);
-  const log = frozen ?? events;
-  const shown = filterLog(log, filter);
 
   return <>
     <Heading title={agent?.name ?? `Run #${run.id}`} back={{ href: "#agents", label: "Agents" }}
@@ -105,10 +103,11 @@ export function RunView({ id, api, data, refresh }) {
           </div>
         </div>
         {shown.length ? <ol className="log-list" aria-label="Run events">
-          {shown.map((event) => <li key={event.id}>
+          {shown.map((event) => <li key={event.id}
+            className={event.kind === "done" && event.payload.result ? "completed-log-row" : undefined}>
             <time dateTime={event.ts}>{new Date(event.ts).toLocaleTimeString()}</time>
             <strong>{runLabels[event.kind] ?? logLabels[event.kind] ?? event.kind.replaceAll("_", " ")}</strong>
-            <span className="log-text">{eventText(event)}</span>
+            <div className="log-text">{eventText(event)}</div>
           </li>)}
         </ol> : log.length ? <Empty title="No matching events" /> :
           <Empty title="Waiting for events">The run log will appear here.</Empty>}

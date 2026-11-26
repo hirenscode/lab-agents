@@ -54,17 +54,18 @@ export function filterLog(rows, filter) {
     const previous = rows[index - 1];
     const streamed = previous?.kind === "delta" && !event.payload.skipped ? previous.payload : null;
     const result = event.payload.result ?? "";
-    const covered = streamed && streamed.text.startsWith(result);
-    if (filter === "output" && (!result || covered)) continue;
+    const preferStream = streamed?.text.startsWith(result);
+    const answer = preferStream ? streamed.text : result;
+    const matchesAnswer = preferStream || (streamed && result.startsWith(streamed.text));
+    if (matchesAnswer && visible.at(-1) === previous) visible.pop();
+    if (filter === "output" && !answer) continue;
 
-    const useStream = filter === "key" && covered;
-    const hideResult = filter === "status" || (filter === "all" && covered);
     visible.push({
       ...event,
       payload: {
         ...event.payload,
-        result: hideResult ? "" : useStream ? streamed.text : result,
-        truncated: Boolean(useStream && streamed.truncated),
+        result: filter === "status" ? "" : answer,
+        truncated: Boolean(preferStream && streamed.truncated && filter !== "status"),
       },
     });
   }
