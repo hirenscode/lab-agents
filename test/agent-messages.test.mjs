@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test } from "node:test";
+import { createSkillStore } from "../src/api/skills.mjs";
 import { openDatabase } from "../src/db/database.mjs";
 import { createRunEngine } from "../src/runs/engine.mjs";
 import { createPathGuard } from "../src/safety/path-guard.mjs";
@@ -62,6 +63,10 @@ function fixture(t, initialScript, now) {
   });
   return {
     shared, addTool, awareness,
+    get skills() { return createSkillStore(database); },
+    attachSkill(agent, skill) {
+      database.prepare("INSERT INTO agent_skills(agent_id,skill_id,owner_id) VALUES(?,?,1)").run(agent, skill);
+    },
     profile(id, settings) {
       database.prepare("UPDATE agents SET config_json=? WHERE id=?").run(JSON.stringify(settings), id);
     },
@@ -305,4 +310,52 @@ test("chat preserves the distinct send and reply timestamps across restart", asy
   assert.equal(completed.sentAt, sent.sentAt);
   assert.equal(completed.repliedAt, "2026-11-26T08:00:03.000Z");
   assert.equal(completed.reply, "Here is your reply");
+});
+
+test("a run pins owner skills across restart, and delegated questions retain only read tools", async (t) => {
+  const prompts = new Map();
+  const script = (agent, input) => {
+    const system = input.messages[0].content;
+    const last = input.messages.at(-1);
+    if (agent === "Caller" && last.content === "Contact the receiver") {
+      return answer("", [call(11, { message: "Check the local instructions" })]);
+    }
+    prompts.set(agent, system);
+    if (agent === "Receiver") assert.deepEqual(input.tools.map(({ function: { name } }) => name), ["tool_21"]);
+    return answer("Done");
+  };
+  const f = fixture(t, script);
+  f.awareness(20, "question");
+  f.addTool(11, 10, "agent_message", { agentId: 20 });
+  f.addTool(21, 20, "datetime");
+  f.addTool(22, 20, "file_mover", { mountId: "share" }, "propose");
+
+  const draft = { name: "Team reporting", instructions: "Follow the original procedure." };
+  const skill = f.skills.save(1, draft);
+  f.attachSkill(10, skill.id);
+  f.attachSkill(20, skill.id);
+  const queued = f.engine.spawn(1, 10, "Check the original procedure", { defer: true });
+  const updated = f.skills.save(1, { ...draft, revision: skill.revision, instructions: "Follow the revised procedure." }, skill.id);
+  await f.restart(script);
+  await f.waiting(queued.id, "done");
+  assert.match(prompts.get("Caller"), /original procedure/);
+  assert.deepEqual(f.engine.details(1, queued.id).skills,
+    [{ id: skill.id, name: skill.name, revision: skill.revision }]);
+
+  const chat = f.engine.sendChat(1, 10, "Contact the receiver");
+  await f.waiting(chat.id, "done");
+  assert.match(prompts.get("Caller"), /revised procedure/);
+  assert.match(prompts.get("Receiver"), /revised procedure/);
+  const delegatedId = f.engine.chat(1, 10)[0].delegations[0].id;
+  assert.deepEqual(f.engine.details(1, delegatedId).skills,
+    [{ id: skill.id, name: skill.name, revision: updated.revision }]);
+
+  const unrelated = f.engine.spawn(1, 30, "A run with its own tools");
+  await f.waiting(unrelated.id, "done");
+  assert.doesNotMatch(prompts.get("Helper"), /Team reporting/);
+  f.skills.setArchived(1, skill.id, true);
+  const archived = f.engine.spawn(1, 10, "Use current guidance");
+  await f.waiting(archived.id, "done");
+  assert.deepEqual(f.engine.details(1, archived.id).skills, []);
+  assert.doesNotMatch(prompts.get("Caller"), /Team reporting/);
 });

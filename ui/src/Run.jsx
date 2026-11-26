@@ -132,6 +132,12 @@ export function RunView({ id, api, data, refresh }) {
         </Card>
       </div>
       <div className="stack">
+        {run.skills?.length > 0 && <Card className="panel">
+          <h2>Skills</h2>
+          <ul>{run.skills.map(({ id, name, revision }) => <li key={id}>
+            <a href={`#skills/${id}`}>{name}</a> <span className="muted">· v{revision}</span>
+          </li>)}</ul>
+        </Card>}
         <Card className="panel energy">
           <h2>Energy</h2>
           <Meter title="Steps" value={run.step} max={steps} />

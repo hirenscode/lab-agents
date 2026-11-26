@@ -7,6 +7,7 @@ import { Button, Card, ErrorText, Field, Heading, Status } from "./common.jsx";
 import { ConfigProvider } from "./hexagon/utils/ConfigProvider.jsx";
 import { RunView } from "./Run.jsx";
 import { AgentFiles, Brains } from "./Settings.jsx";
+import { SkillEditor, SkillsLibrary } from "./Skills.jsx";
 import { ToolLibrary } from "./Tools.jsx";
 import "./styles.css";
 
@@ -75,10 +76,10 @@ function Console({ session, onLogout, theme, switchTheme }) {
   const [error, setError] = useState("");
   const api = useMemo(() => createApi(session.csrfToken), [session.csrfToken]);
   const refresh = useCallback(async () => {
-    const [agents, tools, brains, runs, types, mounts] = await Promise.all(
-      ["/agents", "/tools", "/brains", "/runs", "/tool-types", "/mounts"].map((path) => api(path)));
+    const [agents, tools, brains, runs, types, mounts, skills] = await Promise.all(
+      ["/agents", "/tools", "/brains", "/runs", "/tool-types", "/mounts", "/skills"].map((path) => api(path)));
     const triggers = Object.fromEntries(await Promise.all(agents.map(async ({ id }) => [id, await api(`/agents/${id}/triggers`)])));
-    setData({ agents, tools, brains, runs, types, mounts, triggers });
+    setData({ agents, tools, brains, runs, types, mounts, skills, triggers });
   }, [api]);
   const report = useCallback((err) => {
     if (err.status === 401) onLogout();
@@ -113,6 +114,9 @@ function Console({ session, onLogout, theme, switchTheme }) {
     const common = { api, data, refresh, go: navigate, act };
     const agent = data.agents.find(({ id }) => String(id) === selection);
     if (section === "chat") view = <AgentChat key={selection ?? "picker"} agent={agent} {...common} />;
+    else if (section === "skills" && selection === "new") view = <SkillEditor key="new" {...common} />;
+    else if (section === "skills" && /^\d+$/.test(selection ?? "")) view = <SkillEditor key={selection} id={selection} {...common} />;
+    else if (section === "skills" && !selection) view = <SkillsLibrary {...common} />;
     else if (section === "tools") view = <ToolLibrary {...common} />;
     else if (section === "brains") view = <Brains {...common} user={session.user} />;
     else if (section === "runs" && /^\d+$/.test(selection ?? "")) view = <RunView key={selection} id={selection} {...common} />;
@@ -128,7 +132,7 @@ function Console({ session, onLogout, theme, switchTheme }) {
     <header className="top-bar"><div className="top-inner">
       <Logo />
       <nav className="main-nav" aria-label="Main navigation">
-        {[["chat", "Chat"], ["agents", "Agents"], ["tools", "Tools"], ["brains", "Brains"]].map(([key, label]) =>
+        {[["chat", "Chat"], ["agents", "Agents"], ["tools", "Tools"], ["skills", "Skills"], ["brains", "Brains"]].map(([key, label]) =>
           <a key={key} href={"#" + key} aria-current={mainMenu === key ? "page" : undefined}>{label}</a>)}
       </nav>
       <div className="top-right">

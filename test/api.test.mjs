@@ -161,3 +161,45 @@ test("chat and team membership stay within the signed-in agent owner's account",
   const current = await app.inject({ url: `/api/agents/${saved.json().id}`, headers: owner });
   assert.equal(current.json().config.task, "Coordinate the team");
 });
+
+test("owners can share and revise a skill across their agents, and archive or restore it", async (t) => {
+  const { app } = appFixture(t, await fakeDsm(t));
+  const owner = await login(app, "owner");
+  const other = await login(app, "other");
+  const draft = { name: "Daily close", description: "Report the close", instructions: "1. Verify the trading date." };
+  const ask = (headers, method, url, payload) => app.inject({ headers, method, url, payload });
+
+  assert.equal((await ask({ cookie: owner.cookie }, "POST", "/api/skills", draft)).statusCode, 403);
+  assert.equal((await ask(owner, "POST", "/api/skills", { ...draft, instructions: "" })).statusCode, 400);
+  const made = await ask(owner, "POST", "/api/skills", draft);
+  assert.equal(made.statusCode, 201, made.body);
+  const skill = made.json();
+  const route = `/api/skills/${skill.id}`;
+  assert.deepEqual(await ask(other, "GET", "/api/skills").then((res) => res.json()), []);
+  for (const [verb, url, payload] of [["GET", route], ["PUT", route, { ...draft, revision: 1 }], ["POST", route + "/archive"]]) {
+    assert.equal((await ask(other, verb, url, payload)).statusCode, 404);
+  }
+  const catalog = (await ask(owner, "GET", "/api/skills")).json();
+  assert.equal(catalog[0].instructions, undefined);
+  assert.equal((await ask(owner, "GET", route)).json().instructions, draft.instructions);
+
+  const attach = { ...agent, skillIds: [skill.id] };
+  assert.equal((await ask(other, "POST", "/api/agents", attach)).statusCode, 400);
+  const alpha = (await ask(owner, "POST", "/api/agents", attach)).json();
+  const beta = (await ask(owner, "POST", "/api/agents", { ...attach, name: "Second" })).json();
+  assert.deepEqual(alpha.skillIds, [skill.id]);
+  assert.deepEqual(beta.skillIds, [skill.id]);
+  const saved = await ask(owner, "PUT", route, { ...draft, instructions: "Use the official close.", revision: skill.revision });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(saved.json().revision, 2);
+  assert.equal((await ask(owner, "PUT", route, { ...draft, revision: 1 })).statusCode, 409);
+  const alphaRoute = `/api/agents/${alpha.id}`;
+  assert.deepEqual((await ask(owner, "PUT", alphaRoute, agent)).json().skillIds, [skill.id]);
+
+  assert.equal((await ask(owner, "POST", route + "/archive")).json().archived, true);
+  assert.equal((await ask(owner, "POST", "/api/agents", attach)).statusCode, 400);
+  assert.deepEqual((await ask(owner, "GET", alphaRoute)).json().skillIds, [skill.id]);
+  assert.equal((await ask(owner, "POST", route + "/restore")).json().archived, false);
+  assert.deepEqual((await ask(owner, "PUT", alphaRoute, { ...agent, skillIds: [] })).json().skillIds, []);
+  assert.deepEqual((await ask(owner, "GET", `/api/agents/${beta.id}`)).json().skillIds, [skill.id]);
+});

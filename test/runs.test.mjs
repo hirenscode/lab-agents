@@ -138,3 +138,21 @@ test("weather results mark later tool calls as web-derived and emit an attributi
   assert.deepEqual(provenance, [false, true]);
   assert.equal(engine.events(1, id).filter(({ kind }) => kind === "weather_data").length, 2);
 });
+
+test("long playbooks share the system budget and preserve the current task", () => {
+  const context = 1536;
+  const input = [
+    { role: "system", content: "Use only available tools. " + "Other guidance. ".repeat(100) },
+    { role: "user", content: "Report the total." },
+  ];
+  const playbooks = [
+    { name: "First", instructions: "Check the dates. " + "😀".repeat(600) },
+    { name: "Second", instructions: "Calculate the total. " + "\"".repeat(600) },
+  ];
+  const [system, task] = trimMessages(input, context, [], [], playbooks);
+  assert.match(system.content, /^Use only available tools\./);
+  assert.match(system.content, /First\nCheck the dates\./);
+  assert.match(system.content, /Second\nCalculate the total\./);
+  assert.ok(Buffer.byteLength(JSON.stringify(system)) <= Math.floor((context - 48 - 2) / 3));
+  assert.deepEqual(task, input[1]);
+});

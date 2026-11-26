@@ -37,6 +37,11 @@ export function createRunEngine(database, {
   const pools = new Map();
   const messages = createAgentMessages(database);
   const chat = createAgentChat(database);
+  const skillsForRun = database.prepare(`
+    SELECT s.id, s.name, s.revision, s.instructions
+    FROM agent_skills a JOIN skills s ON s.id=a.skill_id AND s.owner_id=a.owner_id
+    WHERE a.agent_id=? AND a.owner_id=? AND s.archived=0 ORDER BY s.id
+  `);
   const teammate = database.prepare(`
     SELECT a.name, json_extract(a.config_json,'$.description') AS description,
       json_extract(a.config_json,'$.task') AS task, json_extract(t.spec_json,'$.mode') AS mode
@@ -122,8 +127,12 @@ export function createRunEngine(database, {
   const toolMessage = (name, result) => ({ role: "tool", tool_name: name, content: limitText(result) });
 
   function insertRun(agentId, userId, prompt, { triggerId = null, occurrence = null } = {}) {
-    const row = database.prepare("INSERT INTO runs(agent_id,owner_id,task,created_at,trigger_id,occurrence) VALUES(?,?,?,?,?,?)")
-      .run(agentId, userId, prompt, time(), triggerId, occurrence);
+    const skills = skillsForRun.all(agentId, userId);
+    // Pin the playbook revisions when this run is created, including runs that later resume.
+    const resume = JSON.stringify(skills.length ? { skills } : {});
+    const row = database.prepare(`
+      INSERT INTO runs(agent_id,owner_id,task,created_at,trigger_id,occurrence,resume_json) VALUES(?,?,?,?,?,?,?)
+    `).run(agentId, userId, prompt, time(), triggerId, occurrence, resume);
     const id = Number(row.lastInsertRowid);
     event(id, "queued");
     return id;
@@ -249,6 +258,7 @@ export function createRunEngine(database, {
     const stored = personality?.restore?.(row) ?? JSON.parse(row.resume_json);
     agent.task = row.task;
     const checkpoint = stored.messages ? stored : {
+      ...stored,
       steps: 0, tokens: { prompt: 0, output: 0 }, elapsedMs: 0, callIndex: 0, toolResults: [],
       messages: [
         { role: "system", content: [
@@ -298,7 +308,7 @@ export function createRunEngine(database, {
           return;
         }
         const messages = trimMessages(checkpoint.messages, agent.energy.contextTokens, agent.definitions,
-          history?.map((turn) => turn.messages));
+          history?.map((turn) => turn.messages), checkpoint.skills);
         const { brain, client, model } = choice;
         let response;
         try {
@@ -399,7 +409,9 @@ export function createRunEngine(database, {
     },
     resumeWaiting, get,
     details(userId, id) {
-      return { ...get(userId, id), conversation: messages.conversation(userId, id) };
+      const run = get(userId, id);
+      const skills = (JSON.parse(read(id).resume_json).skills ?? []).map(({ id, name, revision }) => ({ id, name, revision }));
+      return { ...run, skills, conversation: messages.conversation(userId, id) };
     },
     list(userId, agentId) {
       const rows = agentId === undefined

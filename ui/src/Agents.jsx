@@ -99,6 +99,7 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
     energy: Object.fromEntries(energyFields.map(([key, , fallback]) => [key, agent?.config.energy?.[key] ?? fallback])),
     toolIds: agent?.tools.map(({ id }) => id) ?? [],
     teamIds: agent?.config.teamIds ?? [],
+    skillIds: agent?.skillIds ?? [],
     trigger: trigger?.kind ?? "manual", once: dateInput(trigger?.spec.at), minutes: trigger?.spec.minutes ?? 30,
     time: trigger?.spec.time ?? "02:00", timeZone: trigger?.spec.timeZone ?? localZone,
     days: trigger?.spec.days ?? [0, 1, 2, 3, 4, 5, 6], mountId: trigger?.spec.mountId ?? "",
@@ -119,6 +120,7 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
   const team = data.agents.filter(({ id }) => id !== agent?.id &&
     (form.teamIds.includes(id) || agentAwareTrigger(data.triggers[id])?.enabled));
   const teamSize = form.teamIds.length + form.toolIds.length;
+  const skills = data.skills.filter(({ id, archived }) => !archived || form.skillIds.includes(id));
   const currentBrain = data.brains.find(({ id }) => String(id) === String(form.brainId));
   const matching = form.toolIds.map((id) => data.tools.find((tool) => tool.id === id)).filter(Boolean);
 
@@ -131,7 +133,8 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
       const definition = makeTrigger(form.trigger, form);
       const body = { name: form.name, description: form.description, task: form.task,
         brainId: form.brainId ? Number(form.brainId) : null, model: form.model, ifUnavailable: form.ifUnavailable,
-        toolIds: form.toolIds, teamIds: form.teamIds, energy: Object.fromEntries(Object.entries(form.energy).map(([key, val]) => [key, Number(val)])) };
+        toolIds: form.toolIds, teamIds: form.teamIds, skillIds: form.skillIds,
+        energy: Object.fromEntries(Object.entries(form.energy).map(([key, val]) => [key, Number(val)])) };
       const saved = await api(savedId ? `/agents/${savedId}` : "/agents", { method: savedId ? "PUT" : "POST", body });
       setSavedId(saved.id);
       if (!savedTrigger || triggerDirty) {
@@ -276,6 +279,21 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
           <Button key={id} onClick={() => set("teamIds", form.teamIds.filter((member) => member !== id))}>
             Remove unavailable teammate #{id}
           </Button>)}
+      </Card>
+      <Card className="panel">
+        <h2>Skills</h2>
+        {skills.length ? <p className="muted">Choose up to four shared playbooks for new runs.</p>
+          : <p className="muted">Create a playbook in the Skills library to attach it here.</p>}
+        {skills.map((skill) => {
+          const chosen = form.skillIds.includes(skill.id);
+          return <label className="checkbox team-member" key={skill.id}>
+            <input type="checkbox" checked={chosen} disabled={!chosen && form.skillIds.length >= 4}
+              onChange={(event) => set("skillIds", event.target.checked
+                ? [...form.skillIds, skill.id] : form.skillIds.filter((id) => id !== skill.id))} />
+            <span><strong>{skill.name}</strong>
+              {(skill.archived || skill.description) && <small>{skill.archived ? "Archived" : skill.description}</small>}</span>
+          </label>;
+        })}
       </Card>
       <Card className="panel">
         <div className="card-top"><h2>Tools for this agent</h2>

@@ -3,11 +3,12 @@ import { SafetyError } from "../errors.mjs";
 import { streamRunEvents } from "../runs/sse.mjs";
 import { receivingAgent } from "../runs/agent-messages.mjs";
 import { createAgentStore, identifier } from "./agents.mjs";
+import { createSkillStore } from "./skills.mjs";
 
 const failures = {
   unauthorized: 401, bad_credentials: 401, otp_required: 401, otp_wrong: 401, otp_enforced: 401,
   account_disabled: 403, account_denied: 403, ip_blocked: 403, csrf_denied: 403, forbidden: 403, local_denied: 403,
-  dsm_unavailable: 503, rate_limited: 429, not_found: 404, in_use: 409, chat_busy: 409, file_conflict: 409, permission_denied: 403,
+  dsm_unavailable: 503, rate_limited: 429, not_found: 404, in_use: 409, chat_busy: 409, file_conflict: 409, skill_conflict: 409, permission_denied: 403,
 };
 
 export function installApi(app, services, config, now) {
@@ -92,6 +93,18 @@ export function installApi(app, services, config, now) {
       database.prepare("DELETE FROM tool_instances WHERE id=? AND owner_id=?").run(id, user.id);
       return reply.code(204).send();
     });
+
+    route("GET", "/skills", (_req, _reply, { database, user }) => createSkillStore(database).list(user.id));
+    route("GET", "/skills/:id", (req, _reply, { database, user }) =>
+      createSkillStore(database).get(user.id, identifier(req.params.id)));
+    route("POST", "/skills", (req, reply, { database, user }) =>
+      reply.code(201).send(createSkillStore(database).save(user.id, req.body)));
+    route("PUT", "/skills/:id", (req, _reply, { database, user }) =>
+      createSkillStore(database).save(user.id, req.body, identifier(req.params.id)));
+    route("POST", "/skills/:id/archive", (req, _reply, { database, user }) =>
+      createSkillStore(database).setArchived(user.id, identifier(req.params.id), true));
+    route("POST", "/skills/:id/restore", (req, _reply, { database, user }) =>
+      createSkillStore(database).setArchived(user.id, identifier(req.params.id), false));
 
     route("GET", "/agents", (_req, _reply, { agents, user }) => agents.list(user.id));
     route("POST", "/presets/duplicate-finder", (req, reply, { database, user, tools, agents }) => {

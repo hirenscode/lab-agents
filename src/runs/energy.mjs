@@ -24,7 +24,39 @@ function cost(value) {
   return Buffer.byteLength(JSON.stringify(value));
 }
 
-export function trimMessages(messages, contextTokens, tools = [], history = []) {
+function clipText(text, limit) {
+  if (limit <= 0) return "";
+  if (cost(text) - 2 <= limit) return text;
+  const characters = Array.from(text);
+  let low = 0;
+  let high = characters.length;
+  while (low < high) {
+    const end = Math.ceil((low + high) / 2);
+    if (cost(characters.slice(0, end).join("")) - 2 <= limit) low = end;
+    else high = end - 1;
+  }
+  return characters.slice(0, low).join("");
+}
+
+function withPlaybooks(content, playbooks, budget) {
+  const emptySystem = cost({ role: "system", content: "" });
+  const coreBudget = Math.floor(budget * 0.6) - emptySystem;
+  const core = clipText(content, coreBudget);
+  let remaining = budget - cost({ role: "system", content: core });
+  const sections = [];
+  for (const [index, { name, instructions }] of playbooks.entries()) {
+    const limit = Math.floor(remaining / (playbooks.length - index));
+    const heading = `\n\nOwner skill — ${name}\n`;
+    const body = clipText(instructions, limit - (cost(heading) - 2));
+    if (!body) continue;
+    const section = heading + body;
+    remaining -= cost(section) - 2;
+    sections.push(section);
+  }
+  return sections.length ? core + sections.join("") : clipText(content, budget - emptySystem);
+}
+
+export function trimMessages(messages, contextTokens, tools = [], history = [], playbooks = []) {
   const groups = [];
   for (const message of messages) {
     if (message.role === "tool") {
@@ -42,8 +74,12 @@ export function trimMessages(messages, contextTokens, tools = [], history = []) 
   if (essential.length) {
     const maxSystem = Math.max(32, Math.floor(remaining / 3));
     let content = essential[0].content;
-    while (cost({ role: "system", content }) > maxSystem && content.length) {
-      content = content.slice(0, Math.floor(content.length / 2));
+    if (playbooks.length) {
+      content = withPlaybooks(content, playbooks, maxSystem);
+    } else {
+      while (cost({ role: "system", content }) > maxSystem && content.length) {
+        content = content.slice(0, Math.floor(content.length / 2));
+      }
     }
     essential[0].content = content;
     remaining -= cost(essential[0]);

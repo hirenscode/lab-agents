@@ -21,7 +21,12 @@ export function text(value, limit, label, optional = false) {
 }
 
 export function createAgentStore(database, brains, now) {
-  const get = (owner, id) => agentWithTools(database, owner, id);
+  function get(owner, id) {
+    const agent = agentWithTools(database, owner, id);
+    const skillIds = database.prepare("SELECT skill_id FROM agent_skills WHERE owner_id=? AND agent_id=? ORDER BY skill_id")
+      .all(owner, id).map(({ skill_id }) => skill_id);
+    return { ...agent, skillIds };
+  }
   function save(ownerId, input, id, { transaction = true } = {}) {
     if (!input || typeof input !== "object") bad("Enter an agent");
     const existing = id === undefined ? null : get(ownerId, id);
@@ -41,6 +46,9 @@ export function createAgentStore(database, brains, now) {
       if (!existing?.config.teamIds?.includes(member)) receivingAgent(database, ownerId, member);
     }
     const config = { description, task, model, ifUnavailable, energy: energySettings(input.energy), teamIds };
+    const requestedSkills = input.skillIds === undefined ? existing?.skillIds ?? [] : input.skillIds;
+    if (!Array.isArray(requestedSkills) || requestedSkills.length > 4) bad("Choose up to four saved skills");
+    const skillIds = [...new Set(requestedSkills.map(identifier))];
     const requested = input.toolIds ?? [];
     if (!Array.isArray(requested) || requested.length > 8) bad("Choose up to eight saved tools");
     const ids = [...new Set(requested.map(identifier))];
@@ -52,6 +60,11 @@ export function createAgentStore(database, brains, now) {
 
     if (transaction) database.exec("BEGIN IMMEDIATE");
     try {
+      const findSkill = database.prepare("SELECT archived FROM skills WHERE id=? AND owner_id=?");
+      for (const skillId of skillIds) {
+        const skill = findSkill.get(skillId, ownerId);
+        if (!skill || (skill.archived && !existing?.skillIds.includes(skillId))) bad("Choose active skills you own");
+      }
       if (id === undefined) {
         id = Number(database.prepare("INSERT INTO agents(owner_id,name,brain_pref,config_json,created_at) VALUES(?,?,?,?,?)")
           .run(ownerId, name, brainId, JSON.stringify(config), now().toISOString()).lastInsertRowid);
@@ -62,6 +75,11 @@ export function createAgentStore(database, brains, now) {
       }
       const attach = database.prepare("INSERT INTO agent_tools(agent_id,tool_instance_id,owner_id) VALUES(?,?,?)");
       for (const toolId of ids) attach.run(id, toolId, ownerId);
+      if (input.skillIds !== undefined) {
+        database.prepare("DELETE FROM agent_skills WHERE agent_id=? AND owner_id=?").run(id, ownerId);
+        const attachSkill = database.prepare("INSERT INTO agent_skills(agent_id,skill_id,owner_id) VALUES(?,?,?)");
+        for (const skillId of skillIds) attachSkill.run(id, skillId, ownerId);
+      }
       if (transaction) database.exec("COMMIT");
     } catch (error) { if (transaction) database.exec("ROLLBACK"); throw error; }
     return get(ownerId, id);

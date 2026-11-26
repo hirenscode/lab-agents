@@ -227,6 +227,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); margi
   .panel { padding: 15px !important; }
 }
 @media (max-width: 480px) {
+  .top-bar:has(.main-nav) .main-nav { gap: 8px; }
   .form-grid:not(.energy-fields), .tool-grid { grid-template-columns: 1fr; }
   .log-list > li { grid-template-columns: 82px minmax(0, 1fr); }
   .log-list > li > .log-text { grid-column: 1 / -1; }
