@@ -27,6 +27,7 @@ export function recordAudit(database, event, now = () => new Date()) {
       break;
     case "quarantine_restore":
     case "quarantine_move":
+    case "file_write":
       detail.approvalId = id(event.approvalId);
       break;
     case "kill":

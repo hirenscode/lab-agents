@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -21,8 +21,9 @@ function fixture(t, { type, script, energy, toolOverride } = {}) {
   db.prepare("INSERT INTO agents(id,owner_id,name,config_json,created_at) VALUES(10,1,'Agent',?,'now')")
     .run(JSON.stringify({ task: "Do the work", energy }));
   if (type) {
+    const fileChange = type === "file_mover" || type === "file_writer";
     db.prepare("INSERT INTO tool_instances(id,owner_id,type,name,scope_json,permission,created_at) VALUES(12,1,?,'Tool',?,?,'now')")
-      .run(type, type === "file_mover" ? '{"mountId":"files"}' : "{}", type === "file_mover" ? "propose" : "read");
+      .run(type, fileChange ? '{"mountId":"files"}' : "{}", fileChange ? "propose" : "read");
     db.exec("INSERT INTO agent_tools(agent_id,tool_instance_id,owner_id) VALUES(10,12,1)");
   }
   const pathGuard = createPathGuard([{ id: "files", directory: folder, mode: "write" }]);
@@ -40,7 +41,7 @@ function fixture(t, { type, script, energy, toolOverride } = {}) {
   } };
   const engine = createRunEngine(db, { brains, tools, pathGuard });
   t.after(async () => { await engine.close(); db.close(); rmSync(folder, { recursive: true, force: true }); });
-  return { engine, folder, observed, online: (value) => { online = value; },
+  return { engine, db, folder, observed, online: (value) => { online = value; },
     state: (id, name) => waitFor(() => { const run = engine.get(1, id); return run.state === name && run; }),
   };
 }
@@ -137,6 +138,59 @@ test("weather results mark later tool calls as web-derived and emit an attributi
   await state(id, "done");
   assert.deepEqual(provenance, [false, true]);
   assert.equal(engine.events(1, id).filter(({ kind }) => kind === "weather_data").length, 2);
+});
+
+const writerArgs = { path: "reports/snapshot.md", content: "# Daily report\n\nCafé sales were up.\n" };
+
+function writerFixture(t) {
+  const run = fixture(t, { type: "file_writer", script: ({ messages }) => messages.at(-1).role === "tool"
+    ? answer("complete") : answer("", [call(12, writerArgs)]) });
+  mkdirSync(join(run.folder, "reports"));
+  return { ...run, output: join(run.folder, writerArgs.path) };
+}
+
+test("file writer publishes the previewed bytes only after owner approval and resumes with the filename", async (t) => {
+  const { engine, state, db, folder, observed, output } = writerFixture(t);
+  const { id } = engine.spawn(1, 10);
+  const { approvals: [pending] } = await state(id, "awaiting_approval");
+  assert.equal(pending.proposal.content, writerArgs.content);
+  assert.equal(existsSync(output), false);
+  assert.throws(() => engine.decide(2, id, pending.id, "approved"), { code: "not_found" });
+
+  db.exec(`CREATE TRIGGER fail_write_audit BEFORE INSERT ON audit_log WHEN NEW.action='file_write'
+    BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`);
+  assert.throws(() => engine.decide(1, id, pending.id, "approved"), /audit unavailable/);
+  assert.equal(readFileSync(output, "utf8"), writerArgs.content);
+  db.exec("DROP TRIGGER fail_write_audit");
+  engine.decide(1, id, pending.id, "approved");
+  await state(id, "done");
+  assert.deepEqual(readdirSync(join(folder, "reports")), ["snapshot.md"]);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM audit_log WHERE action='file_write'").get().count, 1);
+  assert.deepEqual(JSON.parse(observed[1].at(-1).content), {
+    decision: "approved", created: { path: writerArgs.path, bytes: Buffer.byteLength(writerArgs.content) },
+  });
+});
+
+test("rejecting a file write leaves the destination empty", async (t) => {
+  const { engine, state, output } = writerFixture(t);
+  const { id } = engine.spawn(1, 10);
+  const { approvals: [pending] } = await state(id, "awaiting_approval");
+  engine.decide(1, id, pending.id, "rejected");
+  await state(id, "done");
+  assert.equal(existsSync(output), false);
+});
+
+test("file writer refuses to clobber a late arrival or write into a replaced folder", async (t) => {
+  const { engine, state, folder, output } = writerFixture(t);
+  const { id } = engine.spawn(1, 10);
+  const { approvals: [pending] } = await state(id, "awaiting_approval");
+  writeFileSync(output, "existing");
+  assert.throws(() => engine.decide(1, id, pending.id, "approved"), { code: "file_conflict" });
+  assert.equal(readFileSync(output, "utf8"), "existing");
+  renameSync(join(folder, "reports"), join(folder, "moved"));
+  mkdirSync(join(folder, "reports"));
+  assert.throws(() => engine.decide(1, id, pending.id, "approved"), { code: "path_denied" });
+  assert.equal(existsSync(output), false);
 });
 
 test("long playbooks share the system budget and preserve the current task", () => {

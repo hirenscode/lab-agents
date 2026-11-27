@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -14,7 +14,10 @@ function fixture(t) {
   writeFileSync(join(dataDir, "docs", "copy.txt"), "copy");
   mkdirSync(join(dataDir, "docs", "@eaDir"));
   writeFileSync(join(dataDir, "docs", "@eaDir", "ignored.txt"), "test");
-  const pathGuard = createPathGuard([{ id: "data", directory: dataDir, mode: "write" }]);
+  const pathGuard = createPathGuard([
+    { id: "data", directory: dataDir, mode: "write" },
+    { id: "readonly", directory: dataDir, mode: "read" },
+  ]);
   const web = [];
   const registry = createToolRegistry({
     dataDir, pathGuard, now: () => new Date("2026-01-01T00:00:00Z"),
@@ -30,7 +33,7 @@ function fixture(t) {
 
 test("tool registry exposes versioned types and validates scopes and arguments", async (t) => {
   const { registry, fs, tool } = fixture(t);
-  assert.deepEqual(registry.list().map(({ id }) => id), ["datetime", "disk_status", "file_reader", "portfolio_close", "web_fetch", "weather", "dup_finder", "file_mover", "agent_message", "history_search", "personality_proposal"]);
+  assert.deepEqual(registry.list().map(({ id }) => id), ["datetime", "disk_status", "file_reader", "file_writer", "portfolio_close", "web_fetch", "weather", "dup_finder", "file_mover", "agent_message", "history_search", "personality_proposal"]);
   assert.ok(registry.list().every(({ version }) => version === 1));
   assert.throws(() => registry.instance(tool("unknown")));
   assert.throws(() => registry.instance(tool("file_reader", { ...fs, folder: "../" })));
@@ -65,6 +68,34 @@ test("web tool passes its normalized scope to the guarded fetch", async (t) => {
   const result = await registry.run(tool("web_fetch", { allowedDomains: ["EXAMPLE.COM."] }), { url: "https://example.com/" });
   assert.equal(result.source, "web");
   assert.deepEqual(web, [{ url: "https://example.com/", allowed: ["example.com"] }]);
+});
+
+test("file writer proposes UTF-8 text only within an existing direct writable folder", async (t) => {
+  const { registry, fs, tool, dataDir } = fixture(t);
+  const writer = tool("file_writer", fs, "propose");
+  const docs = join(dataDir, "docs");
+  mkdirSync(join(docs, "reports"));
+  symlinkSync(join(docs, "reports"), join(docs, "alias"));
+  symlinkSync(join(dataDir, "missing"), join(docs, "dangling.txt"));
+  const content = "name,amount\nCafé,20\n";
+  const { proposal } = await registry.run(writer, { path: "reports/new.csv", content });
+  assert.equal(proposal.kind, "file_write");
+  assert.equal(proposal.content, content);
+  assert.equal(proposal.path, "reports/new.csv");
+  assert.equal(existsSync(join(docs, proposal.path)), false);
+  assert.throws(() => registry.instance({ ...writer, scope: { ...fs, mountId: "readonly" } }), { code: "path_denied" });
+  assert.throws(() => registry.instance({ ...writer, permission: "write" }), { code: "permission_denied" });
+  assert.throws(() => registry.instance({ ...writer, scope: { ...fs, folder: "docs/alias" } }), { code: "path_denied" });
+  assert.throws(() => assertToolMix([tool("weather"), writer]), { code: "invalid_tool" });
+  for (const path of ["../outside", "/tmp/absolute", "missing/new.txt", "alias/new.txt", ".lab-agents-write-temp"]) {
+    await assert.rejects(registry.run(writer, { path, content }), { code: "path_denied" });
+  }
+  for (const path of ["letter.txt", "reports", "dangling.txt"]) {
+    await assert.rejects(registry.run(writer, { path, content }), { code: "file_conflict" });
+  }
+  for (const content of ["\0", "é".repeat(8200)]) {
+    await assert.rejects(registry.run(writer, { path: "large.txt", content }), { code: "invalid_tool" });
+  }
 });
 
 test("duplicate candidate scan streams progress and obeys abort", async (t) => {

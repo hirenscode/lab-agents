@@ -109,7 +109,11 @@ function ToolSetup({ type, tool, mounts, recipients, busy, onSubmit, onCancel })
           <Field label="Share"><select name="mountId" required defaultValue={scope.mountId ?? ""} onChange={(e) => setScope({ ...scope, mountId: e.target.value })}>
             <option value="">Select a mounted share</option>
             {choices.map(({ id, mode }) => <option key={id} value={id}>{id} · {mode}</option>)}</select></Field>
-          <Field label="Folder within share" hint="Leave blank to use the share root."><input name="folder" defaultValue={scope.folder ?? ""} placeholder="family/photos" /></Field>
+          <Field label="Folder within share" hint={type.id === "file_writer"
+            ? "Enter an existing folder, or leave blank to use the share root."
+            : "Leave blank to use the share root."}>
+            <input name="folder" defaultValue={scope.folder ?? ""} placeholder={type.id === "file_writer" ? "reports/daily" : "family/photos"} />
+          </Field>
         </div>
         {!choices.length && <p className="notice">A suitable mounted share is required. Configure tool mounts in Docker before using this tool.</p>}
       </>}

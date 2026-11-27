@@ -1,6 +1,7 @@
 import { statfs } from "node:fs/promises";
 import { SafetyError } from "../errors.mjs";
 import { assertPermission } from "../safety/permissions.mjs";
+import { MAX_FILE_BYTES, prepareFileWrite } from "../safety/file-write.mjs";
 import { prepareQuarantineProposal } from "../safety/quarantine.mjs";
 import { createUrlGuard, normalizeAllowedDomains } from "../safety/url-guard.mjs";
 import { openScopedFile, scanCandidates } from "./files.mjs";
@@ -78,6 +79,18 @@ export function createToolRegistry({ pathGuard, dataDir, fetchAllowed = createUr
         } finally {
           await file.close();
         }
+      },
+    },
+    {
+      id: "file_writer", permission: "propose", scopeSchema: mountScope,
+      argsSchema: object({
+        path: { ...string, description: "New relative filename. Any parent subfolder must already exist." },
+        content: { type: "string", maxLength: MAX_FILE_BYTES, description: "The exact UTF-8 text to save, up to 16 KiB." },
+      }),
+      describe: (scope) => `Propose creating a new text file inside ${fileDescription(scope)}. The owner must approve it. ` +
+        "Existing files cannot be overwritten. Use a relative filename.",
+      run(args, { scope }, signal) {
+        return { proposal: prepareFileWrite({ ...args, pathGuard, scope, signal }) };
       },
     },
     {
@@ -168,7 +181,7 @@ export function createToolRegistry({ pathGuard, dataDir, fetchAllowed = createUr
     const normalized = { ...scope };
     if (type.scopeSchema === mountScope || type.scopeSchema === moverScope) {
       normalized.folder ??= "";
-      pathGuard.resolve(normalized, "", { access: type.permission === "propose" ? "write" : "read" });
+      pathGuard.resolve(normalized, "", { access: type.permission === "propose" ? "write" : "read", direct: id === "file_writer" });
     }
     if (id === "web_fetch") normalized.allowedDomains = normalizeAllowedDomains(scope.allowedDomains);
     return { type: id, name: name.trim(), permission, scope: normalized, description: type.describe(normalized) };

@@ -1,5 +1,6 @@
 import { recordAudit } from "../db/audit.mjs";
 import { SafetyError } from "../errors.mjs";
+import { applyFileWrite } from "../safety/file-write.mjs";
 import { moveToQuarantine, restoreFromQuarantine } from "../safety/quarantine.mjs";
 import { assertToolMix, toolCapabilities } from "../tools/registry.mjs";
 import { createAgentChat } from "./chat.mjs";
@@ -188,6 +189,7 @@ export function createRunEngine(database, {
             (config.type === "weather" && ["weather_location", "weather_unavailable"].includes(error.code))
             || (config.type === "agent_message" && error.code === "invalid_tool")
             || (config.type === "portfolio_close" && error.code === "portfolio_data")
+            || (config.type === "file_writer" && ["file_conflict", "invalid_tool", "path_denied"].includes(error.code))
           )) {
             result = { error: error.message };
           }
@@ -485,12 +487,17 @@ export function createRunEngine(database, {
           database.exec("COMMIT");
         } catch (error) { database.exec("ROLLBACK"); throw error; }
       }
+      const result = { decision };
       if (decision === "approved") {
         const agent = agentWithTools(database, userId, run.agent_id);
         if (approval.proposal.kind === "quarantine") {
           const config = agent.tools.find((tool) => tool.id === approval.proposal.toolInstanceId && tool.type === "file_mover");
           if (!config) reject("invalid_approval", "The tool scope is no longer available");
           moveToQuarantine({ database, pathGuard, scope: config.scope, permission: config.permission, approvalId, userId, now });
+        } else if (approval.proposal.kind === "file_write") {
+          const config = agent.tools.find((tool) => tool.id === approval.proposal.toolInstanceId && tool.type === "file_writer");
+          if (!config) reject("invalid_approval", "The File Writer setup is no longer attached");
+          result.created = applyFileWrite({ database, pathGuard, config, proposal: approval.proposal, approvalId, userId, runId, now });
         } else if (approval.proposal.kind === "personality" && personality?.applyProposal) {
           if (!agent.tools.some((tool) => tool.id === approval.proposal.toolInstanceId && tool.type === "personality_proposal")) {
             reject("invalid_approval", "The proposal tool is no longer attached");
@@ -500,7 +507,7 @@ export function createRunEngine(database, {
           reject("invalid_approval", "Proposal type is unavailable");
         }
       }
-      saved.toolResults.push(toolMessage(saved.approvalTool, { decision }));
+      saved.toolResults.push(toolMessage(saved.approvalTool, result));
       delete saved.approvalId;
       delete saved.approvalTool;
       save(runId, saved);

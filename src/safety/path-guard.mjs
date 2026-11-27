@@ -1,12 +1,16 @@
 import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, sep, win32 } from "node:path";
+import { isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import { SafetyError } from "../errors.mjs";
 
 export const QUARANTINE_DIR = ".lab-agents-quarantine";
+export const FILE_WRITE_PREFIX = ".lab-agents-write-";
 const realpath = realpathSync.native;
 
 function reserved(parts) {
-  return parts.some((part) => part.toLowerCase() === QUARANTINE_DIR);
+  return parts.some((part) => {
+    const name = part.toLowerCase();
+    return name === QUARANTINE_DIR || name.startsWith(FILE_WRITE_PREFIX);
+  });
 }
 
 function relativePath(value) {
@@ -48,13 +52,13 @@ export function createPathGuard(mounts) {
     }
     const canonical = directory(realpath(path));
     if (reserved(canonical.split(sep))) {
-      throw new SafetyError("path_denied", "Quarantine cannot be configured as a tool mount");
+      throw new SafetyError("path_denied", "A reserved directory cannot be configured as a tool mount");
     }
     byId.set(id, { path: canonical, mode });
   }
 
-  return {
-    resolve(scope, input, { access = "read", signal } = {}) {
+  const guard = {
+    resolve(scope, input, { access = "read", direct = false, signal } = {}) {
       signal?.throwIfAborted();
       const mount = byId.get(scope?.mountId);
       if (!mount || !["read", "write"].includes(access)
@@ -68,9 +72,13 @@ export function createPathGuard(mounts) {
         if (realpath(mount.path) !== mount.path) {
           throw new SafetyError("path_denied", "The configured mount changed");
         }
-        const scopePath = directory(inside(mount.path, realpath(join(mount.path, folder))));
+        const requestedScope = join(mount.path, folder);
+        const scopePath = directory(inside(mount.path, realpath(requestedScope)));
         const requestedPath = join(scopePath, name);
         const path = inside(scopePath, realpath(requestedPath));
+        if (direct && (requestedScope !== scopePath || requestedPath !== path)) {
+          throw new SafetyError("path_denied", "File Writer requires a direct folder path");
+        }
         signal?.throwIfAborted();
         return { mountPath: mount.path, scopePath, requestedPath, path };
       } catch (cause) {
@@ -78,5 +86,13 @@ export function createPathGuard(mounts) {
         throw new SafetyError("path_denied", "Could not resolve the scoped path", { cause });
       }
     },
+    resolveNewFile(scope, input, signal) {
+      const name = relativePath(input);
+      if (!name) throw new SafetyError("path_denied", "A relative filename is required");
+      const directory = posix.dirname(name);
+      const parent = guard.resolve(scope, directory === "." ? "" : directory, { access: "write", direct: true, signal });
+      return { ...parent, name: posix.basename(name) };
+    },
   };
+  return guard;
 }

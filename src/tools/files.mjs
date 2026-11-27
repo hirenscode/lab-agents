@@ -2,7 +2,7 @@ import { constants, realpathSync } from "node:fs";
 import { open, opendir, lstat } from "node:fs/promises";
 import { posix } from "node:path";
 import { SafetyError } from "../errors.mjs";
-import { QUARANTINE_DIR } from "../safety/path-guard.mjs";
+import { FILE_WRITE_PREFIX, QUARANTINE_DIR } from "../safety/path-guard.mjs";
 
 export const ignoredDirectories = new Set([QUARANTINE_DIR, "@eaDir", "#recycle", "#snapshot"]);
 
@@ -37,7 +37,7 @@ export async function* walkFiles(pathGuard, scope, signal) {
     const directory = await opendir(path);
     for await (const entry of directory) {
       signal?.throwIfAborted();
-      if (ignoredDirectories.has(entry.name)) continue;
+      if (ignoredDirectories.has(entry.name) || entry.name.toLowerCase().startsWith(FILE_WRITE_PREFIX)) continue;
       const relative = posix.join(folder, entry.name);
       if (entry.isDirectory()) directories.push(relative);
       if (!entry.isFile()) continue;

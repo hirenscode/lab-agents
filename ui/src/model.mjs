@@ -10,6 +10,7 @@ export const typeInfo = {
   datetime: ["DateTime", "System", "Current date and time in a time zone."],
   disk_status: ["Disk Status", "System", "Free and total space on the app's data volume."],
   file_reader: ["File Reader", "Files", "Reads text files within an allowed folder."],
+  file_writer: ["File Writer", "Files", "Creates new text files in a folder you choose, with your approval."],
   portfolio_close: ["Portfolio P/L", "Files", "Read closing prices and unrealized USD profit or loss from local holdings exports."],
   weather: ["Weather", "Web", "Current conditions and up to seven days of forecasts by city or postal code."],
   web_fetch: ["Web Fetch", "Web", "Reads pages on the hostnames you allow."],
