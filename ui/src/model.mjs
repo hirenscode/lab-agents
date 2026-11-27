@@ -14,6 +14,7 @@ export const typeInfo = {
   portfolio_close: ["Portfolio P/L", "Files", "Read closing prices and unrealized USD profit or loss from local holdings exports."],
   weather: ["Weather", "Web", "Current conditions and up to seven days of forecasts by city or postal code."],
   web_fetch: ["Web Fetch", "Web", "Reads pages on the hostnames you allow."],
+  web_search: ["Web Search", "Web", "Finds public web pages and returns links and short excerpts."],
   dup_finder: ["Duplicate Finder", "Files", "Finds byte-identical files and reports scan progress."],
   file_mover: ["File Mover", "Files", "Proposes a move to quarantine for your approval."],
   agent_message: ["Agent Message", "System", "Ask another agent a question or delegate a task and receive its reply."],

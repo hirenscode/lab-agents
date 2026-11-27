@@ -40,6 +40,7 @@ sudo chown YOUR_NAS_USER /volume1/docker/lab-agents
 - GHCR image names must be lowercase. If your GitHub org has capital letters, use the lowercase form in `docker-compose.yml`.
 - Update the NAS: tag a new version (`v0.1.1`), set `TAG` in `.env`, then rebuild the project.
 - Weather is available in the Tools library. See [the Weather tool guide](docs/weather.md).
+- [Web Search](docs/web-search.md) finds public pages and uses a server-side Brave Search API key.
 - [File Writer](docs/file-writer.md) creates text files in a configured share after you review and approve each write.
 - Agents can ask questions and delegate tasks using [Agent Aware](docs/agent-aware.md).
 - Chat with a reusable [Executive Assistant](docs/executive-assistant.md) and delegate to its team.

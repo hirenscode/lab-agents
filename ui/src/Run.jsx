@@ -5,7 +5,7 @@ import { LogOutput, MarkdownAnswer } from "./log-output.mjs";
 import { appendLogEvent, filterLog, logFilters } from "./run-log.mjs";
 
 const logLabels = {
-  delta: "Response", weather_data: "Weather source", agent_message: "Message sent",
+  delta: "Response", weather_data: "Weather source", web_search_data: "Search source", agent_message: "Message sent",
   agent_received: "Message received", agent_reply: "Agent reply",
 };
 
@@ -15,6 +15,7 @@ function eventText(event) {
     Weather by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>
     {" · Location data by "}<a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
   </>;
+  if (event.kind === "web_search_data") return <a href="https://search.brave.com/" target="_blank" rel="noreferrer">Brave Search</a>;
   if (event.kind === "delta" || (event.kind === "done" && payload.result)) return <LogOutput event={event} />;
   if (["agent_message", "agent_received", "agent_reply", "waiting_for_agent"].includes(event.kind) && payload.runId) {
     return <><a href={`#runs/${payload.runId}`}>{payload.agentName} · Run #{payload.runId}</a>

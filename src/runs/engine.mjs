@@ -187,6 +187,7 @@ export function createRunEngine(database, {
           signal.throwIfAborted();
           if (error instanceof SafetyError && (
             (config.type === "weather" && ["weather_location", "weather_unavailable"].includes(error.code))
+            || (config.type === "web_search" && ["search_query", "search_unavailable"].includes(error.code))
             || (config.type === "agent_message" && error.code === "invalid_tool")
             || (config.type === "portfolio_close" && error.code === "portfolio_data")
             || (config.type === "file_writer" && ["file_conflict", "invalid_tool", "path_denied"].includes(error.code))
@@ -207,6 +208,7 @@ export function createRunEngine(database, {
       }
       if (result?.source === "web") checkpoint.webDerived = true;
       if (config?.type === "weather" && result?.source === "web") event(runId, "weather_data");
+      if (config?.type === "web_search" && result?.source === "web") event(runId, "web_search_data");
       checkpoint.elapsedMs = elapsed();
       checkpoint.callIndex++;
       if (result?.proposal) {

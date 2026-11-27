@@ -7,6 +7,7 @@ import { ConfigError } from "./errors.mjs";
 import { createRunEngine } from "./runs/engine.mjs";
 import { createPathGuard } from "./safety/path-guard.mjs";
 import { createToolRegistry } from "./tools/registry.mjs";
+import { createWebSearch } from "./tools/web-search.mjs";
 import { createTriggerService } from "./triggers/service.mjs";
 import { createPersonalityFiles } from "./personality/files.mjs";
 import { join } from "node:path";
@@ -32,7 +33,8 @@ export function openServices(database, config, { now, brainClientFactory }) {
   const pathGuard = createPathGuard(config.mounts);
   const personality = createPersonalityFiles(config.dataDir, { now });
   const duplicateScan = createDuplicateWorker(join(config.dataDir, "lab-agents.sqlite"), config.mounts);
-  const tools = createToolRegistry({ pathGuard, dataDir: config.dataDir, now, personality, duplicateScan });
+  const webSearch = createWebSearch(config.braveSearchApiKey);
+  const tools = createToolRegistry({ pathGuard, dataDir: config.dataDir, now, personality, duplicateScan, webSearch });
   const brains = createBrainRegistry(database, { clientFactory: brainClientFactory, now });
   const sessions = createSessions(database, {
     dsm: createDsmAuth(config.dsmUrl), adminUsers: config.adminUsers, secure: config.secureCookies, now,

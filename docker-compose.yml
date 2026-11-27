@@ -15,4 +15,5 @@ services:
       SECURE_COOKIES: ${SECURE_COOKIES:-false}
       LAB_AGENTS_MOUNTS: ${LAB_AGENTS_MOUNTS:-[]}
       OLLAMA_DISCOVERY_CIDR: ${OLLAMA_DISCOVERY_CIDR:-}
+      BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY:-}
     restart: unless-stopped

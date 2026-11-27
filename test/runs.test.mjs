@@ -140,6 +140,25 @@ test("weather results mark later tool calls as web-derived and emit an attributi
   assert.equal(engine.events(1, id).filter(({ kind }) => kind === "weather_data").length, 2);
 });
 
+test("web search results mark a run as web-derived and emit a search attribution event", async (t) => {
+  const provenance = [];
+  const { engine, state, observed } = fixture(t, {
+    type: "web_search",
+    script: (_input, step) => step === 1
+      ? answer("", [call(12, { query: "release notes" }), call(12, { query: "latest release" })])
+      : answer("[Release notes](https://example.com/releases)"),
+    async toolOverride(_config, _args, context) {
+      provenance.push(context.webDerived);
+      return { source: "web", provider: "Brave Search", results: [{ url: "https://example.com/releases" }] };
+    },
+  });
+  const { id } = engine.spawn(1, 10);
+  await state(id, "done");
+  assert.deepEqual(provenance, [false, true]);
+  assert.equal(engine.events(1, id).filter(({ kind }) => kind === "web_search_data").length, 2);
+  assert.match(observed[1].at(-1).content, /https:\/\/example\.com\/releases/);
+});
+
 const writerArgs = { path: "reports/snapshot.md", content: "# Daily report\n\nCafé sales were up.\n" };
 
 function writerFixture(t) {

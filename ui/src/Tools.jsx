@@ -64,7 +64,8 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
               {type.id === "agent_message" ? "Agent communication" : type.permission === "propose" ? "Needs approval" : "Read only"}
             </Status></div>
           <h3>{label}</h3><p>{description}</p>
-          <div className="tool-footer"><small>{type.id === "agent_message" ? "One receiving agent" : type.id === "weather" ? "Open-Meteo only" : config ? group === "Web" ? "Allowed hostnames" : "Allowed folder" : "Static"}</small>
+          {type.setupHint && <small className="muted">{type.setupHint}</small>}
+          <div className="tool-footer"><small>{type.id === "agent_message" ? "One receiving agent" : type.id === "weather" ? "Open-Meteo only" : type.id === "web_search" ? "Brave Search" : config ? group === "Web" ? "Allowed hostnames" : "Allowed folder" : "Static"}</small>
             <Button disabled={busy || attached} onClick={() => start(type)}>{attached ? "Added" : config ? "Set up" : onUse ? "Add to agent" : "Save setup"}</Button></div>
         </Card>;
       })}</div> : <Card><Empty title="No matching tool types">Try a different search or category.</Empty></Card>}

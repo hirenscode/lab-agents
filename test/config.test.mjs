@@ -11,6 +11,7 @@ test("loadConfig returns the local defaults", () => {
   assert.equal(config.nodeEnv, "development");
   assert.equal(config.port, 8787);
   assert.equal(config.dataDir, resolve("./data"));
+  assert.equal(config.braveSearchApiKey, "");
 });
 
 test("loadConfig accepts deployment overrides and port 0 for ephemeral listeners", () => {
@@ -19,10 +20,12 @@ test("loadConfig accepts deployment overrides and port 0 for ephemeral listeners
     PORT: "0",
     DATA_DIR: "custom-data",
     APP_VERSION: "v1.2.3",
+    BRAVE_SEARCH_API_KEY: " test-key ",
   });
   assert.equal(config.nodeEnv, "production");
   assert.equal(config.port, 0);
   assert.equal(config.dataDir, resolve("custom-data"));
+  assert.equal(config.braveSearchApiKey, "test-key");
   assert.equal(config.version, "v1.2.3");
 });
 
@@ -37,6 +40,7 @@ test("loadConfig rejects malformed settings with a typed error", () => {
     ["DATA_DIR", "   "],
     ["DATA_DIR", "bad\0path"],
     ["APP_VERSION", "build\nnumber"],
+    ["BRAVE_SEARCH_API_KEY", "bad\nkey"],
   ];
   for (const [name, value] of invalid) {
     assert.throws(() => loadConfig({ [name]: value }), {

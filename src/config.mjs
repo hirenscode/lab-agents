@@ -39,11 +39,16 @@ export function loadConfig(env = process.env) {
   if (env.SECURE_COOKIES && !["true", "false"].includes(env.SECURE_COOKIES)) {
     throw new ConfigError("SECURE_COOKIES must be true or false");
   }
+  const braveSearchApiKey = env.BRAVE_SEARCH_API_KEY?.trim() ?? "";
+  if (!/^[!-~]{0,512}$/.test(braveSearchApiKey)) {
+    throw new ConfigError("BRAVE_SEARCH_API_KEY must be a single API token");
+  }
   return {
     name, version: appVersion, nodeEnv, port: Number(port), dataDir: resolve(dataDir), mounts,
     dsmUrl: env.DSM_URL || "",
     adminUsers: (env.DSM_ADMIN_USERS || "").split(",").map((name) => name.trim()).filter(Boolean),
     secureCookies: env.SECURE_COOKIES === "true",
     discoveryCidr: env.OLLAMA_DISCOVERY_CIDR || "",
+    braveSearchApiKey,
   };
 }

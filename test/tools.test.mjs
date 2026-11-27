@@ -33,7 +33,7 @@ function fixture(t) {
 
 test("tool registry exposes versioned types and validates scopes and arguments", async (t) => {
   const { registry, fs, tool } = fixture(t);
-  assert.deepEqual(registry.list().map(({ id }) => id), ["datetime", "disk_status", "file_reader", "file_writer", "portfolio_close", "web_fetch", "weather", "dup_finder", "file_mover", "agent_message", "history_search", "personality_proposal"]);
+  assert.deepEqual(registry.list().map(({ id }) => id), ["datetime", "disk_status", "file_reader", "file_writer", "portfolio_close", "web_fetch", "web_search", "weather", "dup_finder", "file_mover", "agent_message", "history_search", "personality_proposal"]);
   assert.ok(registry.list().every(({ version }) => version === 1));
   assert.throws(() => registry.instance(tool("unknown")));
   assert.throws(() => registry.instance(tool("file_reader", { ...fs, folder: "../" })));
