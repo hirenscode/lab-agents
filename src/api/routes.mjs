@@ -4,11 +4,14 @@ import { streamRunEvents } from "../runs/sse.mjs";
 import { receivingAgent } from "../runs/agent-messages.mjs";
 import { createAgentStore, identifier } from "./agents.mjs";
 import { createSkillStore } from "./skills.mjs";
+import { exportAgent, importAgent } from "./agent-archive.mjs";
+import { agentArchiveLimit } from "../agent-archive-format.mjs";
 
 const failures = {
   unauthorized: 401, bad_credentials: 401, otp_required: 401, otp_wrong: 401, otp_enforced: 401,
   account_disabled: 403, account_denied: 403, ip_blocked: 403, csrf_denied: 403, forbidden: 403, local_denied: 403,
   dsm_unavailable: 503, rate_limited: 429, not_found: 404, in_use: 409, chat_busy: 409, file_conflict: 409, skill_conflict: 409, permission_denied: 403,
+  archive_too_large: 413,
 };
 
 export function installApi(app, services, config, now) {
@@ -23,8 +26,8 @@ export function installApi(app, services, config, now) {
       if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) current().sessions.verifyCsrf(request, session);
       return session;
     };
-    const route = (method, path, handler, { admin = false } = {}) => api.route({
-      method, url: path, async handler(request, reply) {
+    const route = (method, path, handler, { admin = false, bodyLimit } = {}) => api.route({
+      method, url: path, ...(bodyLimit && { bodyLimit }), async handler(request, reply) {
         const session = signedIn(request);
         if (admin && session.user.role !== "admin") throw new SafetyError("forbidden", "Administrator access is required");
         reply.header("cache-control", "no-store");
@@ -129,6 +132,12 @@ export function installApi(app, services, config, now) {
       return reply.code(201).send(agent);
     });
     route("POST", "/agents", (req, reply, { agents, user }) => reply.code(201).send(agents.save(user.id, req.body)));
+    route("GET", "/agents/:id/export", (req, reply, context) => {
+      const { json, filename } = exportAgent(context, identifier(req.params.id));
+      return reply.header("content-disposition", `attachment; filename="${filename}"`).type("application/json").send(json);
+    });
+    route("POST", "/agents/import", (req, reply, context) =>
+      reply.code(201).send(importAgent(context, req.body)), { bodyLimit: agentArchiveLimit });
     route("GET", "/agents/:id", (req, _reply, { agents, user }) => agents.get(user.id, identifier(req.params.id)));
     route("PUT", "/agents/:id", (req, _reply, { agents, user }) => agents.save(user.id, req.body, identifier(req.params.id)));
     route("DELETE", "/agents/:id", (req, reply, { agents, user }) => {

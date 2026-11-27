@@ -9,7 +9,7 @@ const logLabels = {
   agent_received: "Message received", agent_reply: "Agent reply",
 };
 
-function eventText(event) {
+function eventText(event, archiveSourceId) {
   const payload = event.payload;
   if (event.kind === "weather_data") return <>
     Weather by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>
@@ -18,7 +18,8 @@ function eventText(event) {
   if (event.kind === "web_search_data") return <a href="https://search.brave.com/" target="_blank" rel="noreferrer">Brave Search</a>;
   if (event.kind === "delta" || (event.kind === "done" && payload.result)) return <LogOutput event={event} />;
   if (["agent_message", "agent_received", "agent_reply", "waiting_for_agent"].includes(event.kind) && payload.runId) {
-    return <><a href={`#runs/${payload.runId}`}>{payload.agentName} · Run #{payload.runId}</a>
+    return <>{archiveSourceId ? <>{payload.agentName} · Source run #{payload.runId}</>
+      : <a href={`#runs/${payload.runId}`}>{payload.agentName} · Run #{payload.runId}</a>}
       {payload.mode && ` · ${payload.mode === "task" ? "Delegated task" : "Question"}`}
       {payload.state && ` · ${runLabels[payload.state]}`}
     </>;
@@ -100,7 +101,8 @@ export function RunView({ id, api, data, refresh }) {
 
   return <>
     <Heading title={agent?.name ?? `Run #${run.id}`} back={{ href: "#agents", label: "Agents" }}
-      description={[`Run #${run.id}`, run.started_at && `Started ${formatDate(run.started_at)}`, brain?.name].filter(Boolean).join(" · ")}
+      description={[`Run #${run.id}`, run.archiveSourceId && `Imported from run #${run.archiveSourceId}`,
+        run.started_at && `Started ${formatDate(run.started_at)}`, brain?.name].filter(Boolean).join(" · ")}
       action={<><Status state={run.state} />
         <Button onClick={() => setFrozen(frozen ? null : events)}>{frozen ? "Resume log" : "Pause log"}</Button>
         {activeStates.has(run.state) && <Button variant="danger" disabled={busy}
@@ -126,7 +128,7 @@ export function RunView({ id, api, data, refresh }) {
               className={event.kind === "done" && event.payload.result ? "completed-log-row" : undefined}>
               <time dateTime={event.ts}>{new Date(event.ts).toLocaleTimeString()}</time>
               <strong>{runLabels[event.kind] ?? logLabels[event.kind] ?? event.kind.replaceAll("_", " ")}</strong>
-              <div className="log-text">{eventText(event)}</div>
+              <div className="log-text">{eventText(event, run.archiveSourceId)}</div>
             </li>)}
           </ol> : log.length ? <Empty title="No matching events" /> :
             <Empty title="Waiting for events">The run log will appear here.</Empty>}

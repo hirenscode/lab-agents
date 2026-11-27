@@ -10,6 +10,7 @@ export function createAgentChat(database) {
   const prior = database.prepare(`
     SELECT r.task, r.resume_json FROM agent_chat_turns c JOIN runs r ON r.id=c.run_id
     WHERE c.owner_id=? AND c.agent_id=? AND c.run_id<? AND r.state='done'
+      AND json_extract(r.resume_json, '$.archiveSourceId') IS NULL
     ORDER BY c.run_id DESC LIMIT 4
   `);
   const delegated = database.prepare(`

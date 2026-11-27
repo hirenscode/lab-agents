@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { ExportAgent } from "./AgentTransfer.jsx";
 import { Button, Card, Empty, ErrorText, Field, Heading, Status } from "./common.jsx";
 import { formatDate } from "./model.mjs";
 
@@ -94,7 +95,8 @@ export function AgentFiles({ agent, api }) {
     finally { setBusy(false); }
   }
   return <>
-    <Heading title={agent.name + " files"} back={{ href: `#agents/${agent.id}/edit`, label: agent.name }} />
+    <Heading title={agent.name + " files"} back={{ href: `#agents/${agent.id}/edit`, label: agent.name }}
+      action={<ExportAgent id={agent.id} />} />
     <ErrorText message={error} />
     <div className="files-grid">
       <Card className="file-menu"><nav aria-label="Agent files">{fileNames.map((entry) => <button key={entry} type="button"

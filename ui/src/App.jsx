@@ -4,6 +4,7 @@ import { createApi } from "./api.mjs";
 import { AgentChat } from "./Chat.jsx";
 import { AgentHierarchy } from "./Hierarchy.jsx";
 import { AgentEditor, AgentHistory, Agents, DuplicateFinderPreset } from "./Agents.jsx";
+import { ImportAgent } from "./AgentTransfer.jsx";
 import { Button, Card, ErrorText, Field, Heading, Status } from "./common.jsx";
 import { ConfigProvider } from "./hexagon/utils/ConfigProvider.jsx";
 import { chatAgent } from "./model.mjs";
@@ -126,6 +127,7 @@ function Console({ session, onLogout, theme, switchTheme }) {
     else if (section === "brains") view = <Brains {...common} user={session.user} />;
     else if (section === "runs" && /^\d+$/.test(selection ?? "")) view = <RunView key={selection} id={selection} {...common} />;
     else if (section === "agents" && selection === "hierarchy") view = <AgentHierarchy {...common} />;
+    else if (section === "agents" && selection === "import") view = <ImportAgent {...common} />;
     else if (section === "agents" && selection === "presets" && subview === "duplicate-finder") view = <DuplicateFinderPreset {...common} />;
     else if (section === "agents" && selection === "new") view = <AgentEditor key="new" {...common} />;
     else if (section === "agents" && agent && subview === "edit") view = <AgentEditor key={agent.id} agent={agent} {...common} />;

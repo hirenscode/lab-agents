@@ -9,6 +9,7 @@ WORKDIR /app
 COPY package.json package-lock.json vite.config.mjs ./
 RUN npm ci --include=dev
 COPY ui ./ui
+COPY src/agent-archive-format.mjs ./src/agent-archive-format.mjs
 RUN npm run build
 
 FROM node:22-alpine

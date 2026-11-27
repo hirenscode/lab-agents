@@ -2,6 +2,12 @@
 
 Open **Agents**, select an agent, and choose **Agent files**. Each agent has its own set of seven Markdown files. You can edit the first five and restore earlier saved versions. Lab Agents writes `history.md` and `mind.md`, which you can read in the console.
 
+## Export and import
+
+Choose **Export agent** in the agent editor or on **Agent files**. The downloaded `.lab-agent.json` archive contains the saved name, description, task, model and energy preferences, all seven Markdown files, their saved revisions, and finished run logs and chat turns. The archive limit is 32 MiB.
+
+Choose **Agents → Import agent** and select the archive. Import creates a new agent with its own ID. Finished runs and chat replies appear in their usual history views. The copied `mind.md` is available for reference. Configure the destination brain, tools, skills, teammates, and triggers in the new agent’s editor. Pending approvals, active runs, and links to other agents’ runs stay with the source installation.
+
 | File | What it means |
 | --- | --- |
 | `soul.md` | The agent’s role, priorities, and standing rules. |

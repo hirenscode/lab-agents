@@ -1,16 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync,
-  readdirSync, renameSync, unlinkSync, writeFileSync,
+  mkdtempSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { SafetyError } from "../errors.mjs";
+import { agentArchiveLimit } from "../agent-archive-format.mjs";
 import { energySettings } from "../runs/energy.mjs";
 
 export const personalityFiles = ["soul", "avatar", "energy", "memory", "learning", "history", "mind"];
 const editable = new Set(personalityFiles.slice(0, 5));
 const maxText = 65_536;
 const maxMind = 2_500_000;
+const versionFile = /^[a-f0-9]{64}\.md$/;
 const fence = String.fromCharCode(96).repeat(3);
 const mindPrefix = "\n" + fence + "json\n";
 const mindSuffix = "\n" + fence + "\n";
@@ -22,6 +24,12 @@ function directory(path) {
   catch (error) { if (error.code !== "EEXIST") throw error; }
   if (!lstatSync(path).isDirectory()) denied("path_denied", "Agent file directory is invalid");
   return path;
+}
+
+function existingDirectory(path) {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (entry && !entry.isDirectory()) denied("path_denied", "Agent file directory is invalid");
+  return !!entry;
 }
 
 function readFile(path, limit, tail = false) {
@@ -37,6 +45,11 @@ function readFile(path, limit, tail = false) {
     if (count > limit) denied("invalid_file", "Agent file is too large");
     return buffer.subarray(0, count).toString("utf8");
   } finally { closeSync(fd); }
+}
+
+function revisionTimestamp(path) {
+  const savedAt = readFile(path + ".saved-at", 64);
+  return savedAt || lstatSync(path).mtime.toISOString();
 }
 
 function atomicWrite(path, content, verify = () => {}) {
@@ -80,12 +93,17 @@ const clip = (value, bytes) => Buffer.from(value).subarray(0, bytes).toString("u
 
 export function createPersonalityFiles(dataDir, { now = () => new Date() } = {}) {
   const root = directory(join(dataDir, "agents"));
-  function pathFor(agent, name) {
-    if (!personalityFiles.includes(name) || !Number.isSafeInteger(agent.id) || agent.id < 1) {
+  function agentDirectory(agent) {
+    if (!Number.isSafeInteger(agent.id) || agent.id < 1) {
       denied("not_found", "Agent file was not found");
     }
     if (!lstatSync(root).isDirectory()) denied("path_denied", "Agent file directory changed");
-    return join(directory(join(root, String(agent.id))), name + ".md");
+    return join(root, String(agent.id));
+  }
+
+  function pathFor(agent, name) {
+    if (!personalityFiles.includes(name)) denied("not_found", "Agent file was not found");
+    return join(directory(agentDirectory(agent)), name + ".md");
   }
 
   function get(agent, name) {
@@ -121,14 +139,86 @@ export function createPersonalityFiles(dataDir, { now = () => new Date() } = {})
       .filter((line) => line.toLowerCase().includes(match)).slice(0, 10).map((line) => clip(line, 400));
   }
 
+  function snapshot(agent) {
+    const folder = agentDirectory(agent);
+    const exists = existingDirectory(folder);
+    let remaining = agentArchiveLimit;
+    function include(content) {
+      remaining -= Buffer.byteLength(content);
+      if (remaining < 0) denied("archive_too_large", "This agent's archive exceeds the 32 MiB transfer limit.");
+      return content;
+    }
+    const files = Object.fromEntries(personalityFiles.map((name) => {
+      const filename = name + ".md";
+      const limit = name === "history" ? agentArchiveLimit : name === "mind" ? maxMind : maxText;
+      return [filename, exists ? include(readFile(join(folder, filename), limit)) : ""];
+    }));
+    const versions = join(folder, ".versions");
+    const hasVersions = exists && existingDirectory(versions);
+    const revisions = Object.fromEntries([...editable].map((name) => {
+      const saved = join(versions, name);
+      const entries = hasVersions && existingDirectory(saved) ? readdirSync(saved, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && versionFile.test(entry.name)).sort((a, b) => a.name.localeCompare(b.name)).map(({ name }) => {
+          const path = join(saved, name);
+          const content = include(readFile(path, maxText));
+          if (hash(content) + ".md" !== name) denied("file_conflict", "An agent file revision was modified.");
+          return { content, savedAt: revisionTimestamp(path) };
+        }) : [];
+      return [name + ".md", entries];
+    }));
+    return { files, revisions };
+  }
+
+  function installSnapshot(agent, files, revisions) {
+    const destination = agentDirectory(agent);
+    const names = personalityFiles.map((name) => name + ".md");
+    const invalid = () => denied("invalid_archive", "The archive must contain the seven agent Markdown files and valid revisions.");
+    if (!files || typeof files !== "object" || Array.isArray(files)
+        || Object.keys(files).length !== names.length || !names.every((name) => Object.hasOwn(files, name))
+        || !revisions || typeof revisions !== "object" || Array.isArray(revisions)
+        || Object.keys(revisions).some((name) => !editable.has(name.slice(0, -3)) || !name.endsWith(".md"))) invalid();
+    if (lstatSync(destination, { throwIfNoEntry: false })) denied("file_conflict", "The new agent folder already exists.");
+
+    const staging = mkdtempSync(join(root, ".import-"));
+    try {
+      for (const name of personalityFiles) {
+        const filename = name + ".md";
+        const content = files[filename];
+        const limit = name === "history" ? agentArchiveLimit : name === "mind" ? maxMind : maxText;
+        if (typeof content !== "string" || content.includes("\0") || Buffer.byteLength(content) > limit) invalid();
+        if (name === "energy") parseEnergy(content);
+        const path = join(staging, filename);
+        writeFileSync(path, content, { flag: "wx", mode: 0o600, flush: true });
+        if (!Object.hasOwn(revisions, filename)) continue;
+        const entries = revisions[filename];
+        if (!Array.isArray(entries)) invalid();
+        const hashes = new Set();
+        for (const revision of entries) {
+          if (typeof revision?.savedAt !== "string" || !Number.isFinite(Date.parse(revision.savedAt))) invalid();
+          validContent(name, revision.content);
+          const digest = hash(revision.content);
+          if (hashes.has(digest)) invalid();
+          hashes.add(digest);
+          const target = join(versionsDir(path, name), digest + ".md");
+          writeFileSync(target, revision.content, { flag: "wx", mode: 0o600, flush: true });
+          writeFileSync(target + ".saved-at", new Date(revision.savedAt).toISOString(), { flag: "wx", mode: 0o600, flush: true });
+        }
+      }
+      renameSync(staging, destination);
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
+    return () => rmSync(destination, { recursive: true, force: true });
+  }
+
   return {
-    get, write, history,
+    get, write, history, snapshot, installSnapshot,
     list: (agent) => personalityFiles.map((name) => ({ name, editable: editable.has(name), revision: get(agent, name).revision })),
     versions(agent, name) {
       if (!editable.has(name)) denied("permission_denied", "This file is written by Lab Agents");
       const folder = versionsDir(pathFor(agent, name), name);
-      return readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isFile() && /^[a-f0-9]{64}\.md$/.test(entry.name))
-        .map((entry) => ({ revision: entry.name.slice(0, -3), savedAt: lstatSync(join(folder, entry.name)).mtime.toISOString() }))
+      return readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isFile() && versionFile.test(entry.name))
+        .map((entry) => ({ revision: entry.name.slice(0, -3), savedAt: revisionTimestamp(join(folder, entry.name)) }))
         .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
     },
     revert(agent, name, version, expected) {

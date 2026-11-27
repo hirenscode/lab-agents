@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Button, Card, Empty, ErrorText, Field, Heading, Status } from "./common.jsx";
 import { activeStates, agentAwareTrigger, latestRun, localZone, makeTrigger, triggerLabel, zones } from "./model.mjs";
 import { ToolLibrary } from "./Tools.jsx";
+import { ExportAgent } from "./AgentTransfer.jsx";
 
 export function DuplicateFinderPreset({ api, data, refresh, go }) {
   const [busy, setBusy] = useState(false);
@@ -42,6 +43,7 @@ export function Agents({ api, data, refresh, go, act }) {
   return <>
     <Heading title="Agents" description="Create, run, and stop agents that work on your NAS."
       action={<><Button onClick={() => go("agents/hierarchy")}>Hierarchy</Button>
+        <Button onClick={() => go("agents/import")}>Import agent</Button>
         <Button variant="primary" onClick={() => go("agents/new")}><span aria-hidden="true">＋</span> New agent</Button></>} />
     <Card className="agents-card">
       {!data.agents.length ? <Empty title="No agents yet" action={<Button variant="primary" onClick={() => go("agents/new")}>Create your first agent</Button>}>
@@ -189,7 +191,7 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
   return <section className="editor">
     <Heading title={agent ? "Edit " + agent.name : "New agent"} back={{ href: "#agents", label: "Agents" }}
       description="Choose a brain, decide when it should run, and add the tools it needs."
-      action={agent ? <><Button onClick={() => go(`agents/${agent.id}/files`)}>Agent files</Button>
+      action={agent ? <><ExportAgent id={agent.id} /><Button onClick={() => go(`agents/${agent.id}/files`)}>Agent files</Button>
         <Button onClick={() => go(`agents/${agent.id}/history`)}>Run history</Button></>
         : <a href="#agents/presets/duplicate-finder">Duplicate Finder preset</a>} />
     <ErrorText message={error} />

@@ -415,8 +415,10 @@ export function createRunEngine(database, {
     recentMessages: (userId) => messages.recent(userId),
     details(userId, id) {
       const run = get(userId, id);
-      const skills = (JSON.parse(read(id).resume_json).skills ?? []).map(({ id, name, revision }) => ({ id, name, revision }));
-      return { ...run, skills, conversation: messages.conversation(userId, id) };
+      const { skills = [], archiveSourceId } = JSON.parse(read(id).resume_json);
+      return { ...run, ...(archiveSourceId && { archiveSourceId }),
+        skills: skills.map(({ id, name, revision }) => ({ id, name, revision })),
+        conversation: messages.conversation(userId, id) };
     },
     list(userId, agentId) {
       const rows = agentId === undefined

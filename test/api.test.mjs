@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,6 +9,8 @@ import { createDsmAuth } from "../src/auth/dsm.mjs";
 import { saveLocalAdmin } from "../src/auth/sessions.mjs";
 import { initializeDataDirectory } from "../src/storage.mjs";
 import { openDatabase } from "../src/db/database.mjs";
+import { createAgentChat } from "../src/runs/chat.mjs";
+import { createPersonalityFiles, personalityFiles } from "../src/personality/files.mjs";
 import { fakeHttp, requestText } from "../test-support/http.mjs";
 
 async function fakeDsm(t, { verify = () => 0, inspected = [] } = {}) {
@@ -39,6 +41,118 @@ async function login(app, username, options = {}) {
   return { cookie: res.headers["set-cookie"].split(";")[0], "x-csrf-token": res.json().csrfToken };
 }
 const agent = { name: "Clock", task: "Say the time" };
+
+test("agent archives round-trip all files, saved revisions, terminal logs and chat with a new owner and ID", async (t) => {
+  const { app, dir } = appFixture(t, await fakeDsm(t));
+  const owner = await login(app, "owner");
+  const recipient = await login(app, "other");
+  function withSession(headers) {
+    return (method, url, payload) => app.inject({ method, url, headers, payload });
+  }
+  const source = withSession(owner);
+  const target = withSession(recipient);
+  const { id, owner_id } = (await source("POST", "/api/agents", {
+    name: "Happy Singh", description: "Executive Assistant", task: "Coordinate my team.",
+    model: "fixture", ifUnavailable: "wait", energy: { maxSteps: 6 },
+  })).json();
+  const store = createPersonalityFiles(dir);
+  const saved = { id };
+  for (const name of personalityFiles.slice(0, 5)) {
+    const content = name === "energy" ? "maxSteps: 5\n" : `# ${name} · Café\n`;
+    store.write(saved, name, content, store.get(saved, name).revision);
+  }
+  const earlierSoul = store.get(saved, "soul");
+  store.write(saved, "soul", "Coordinate and ask specialists.\n", earlierSoul.revision);
+  const history = "Oldest saved result\n" + "past entry\n".repeat(6500);
+  writeFileSync(join(dir, "agents", String(id), "history.md"), history);
+  const checkpoint = { messages: [{ role: "assistant", content: "The historical reply." }] };
+  store.checkpoint({ id: 1, agent_id: id }, checkpoint);
+
+  const db = openDatabase(join(dir, "lab-agents.sqlite"));
+  t.after(() => db.close());
+  const time = "2026-11-01T03:10:00.000Z";
+  const logRun = db.prepare(`
+    INSERT INTO runs(agent_id,owner_id,state,task,created_at,started_at,ended_at,resume_json)
+    VALUES(?,?,?,?,?,?,?,?)
+  `);
+  const chat = createAgentChat(db);
+  const finished = Number(logRun.run(id, owner_id, "done", "Previous question", time, time, time, JSON.stringify(checkpoint)).lastInsertRowid);
+  chat.insert(finished, owner_id, id);
+  db.prepare("INSERT INTO run_events(run_id,ts,kind,payload_json) VALUES(?,?,?,?)")
+    .run(finished, time, "done", '{"result":"The historical reply."}');
+  logRun.run(id, owner_id, "awaiting_approval", "Active work", time, time, null, "{}");
+
+  const path = `/api/agents/${id}/export`;
+  assert.equal((await app.inject(path)).statusCode, 401);
+  assert.equal((await target("GET", path)).statusCode, 404);
+  const download = await source("GET", path);
+  assert.equal(download.statusCode, 200, download.body.slice(0, 200));
+  assert.match(download.headers["content-disposition"], /attachment; filename="happy-singh-\d+\.lab-agent\.json"/);
+  assert.equal(download.headers["cache-control"], "no-store");
+  const archive = download.json();
+  assert.equal(archive.files["history.md"], history);
+  assert.deepEqual(Object.keys(archive.files), personalityFiles.map((name) => name + ".md"));
+  assert.equal(archive.runs.length, 1);
+  assert.equal(archive.runs[0].sourceId, finished);
+  // The imported timestamp must survive even on a filesystem that rounds mtimes.
+  archive.revisions["soul.md"][0].savedAt = "2026-11-01T03:10:00.123Z";
+  assert.equal((await app.inject({ method: "POST", url: "/api/agents/import", headers: { cookie: recipient.cookie }, payload: archive })).statusCode, 403);
+
+  const uploaded = await target("POST", "/api/agents/import", archive);
+  assert.equal(uploaded.statusCode, 201, uploaded.body);
+  const copy = uploaded.json();
+  assert.notEqual(copy.id, id);
+  assert.notEqual(copy.owner_id, owner_id);
+  assert.equal(copy.config.description, "Executive Assistant");
+  assert.equal(copy.config.task, "Coordinate my team.");
+  assert.equal(copy.config.energy.maxSteps, 6);
+  assert.deepEqual(copy.tools, []);
+  assert.deepEqual((await target("GET", `/api/agents/${copy.id}/triggers`)).json(), []);
+  const [turn] = (await target("GET", `/api/agents/${copy.id}/chat`)).json();
+  assert.equal(turn.reply, "The historical reply.");
+  assert.equal(turn.sentAt, time);
+  assert.notEqual(turn.id, finished);
+  const copiedRun = (await target("GET", `/api/runs/${turn.id}`)).json();
+  assert.equal(copiedRun.archiveSourceId, finished);
+  assert.deepEqual(copiedRun.approvals, []);
+  assert.equal((await target("GET", `/api/runs/${turn.id}/events`)).json()[0].payload.result, turn.reply);
+  assert.deepEqual((await target("GET", `/api/agents/${copy.id}/export`)).json(), archive);
+  const next = (await target("POST", `/api/agents/${copy.id}/chat`, { message: "New question" })).json();
+  assert.deepEqual(chat.history(copy.owner_id, copy.id, next.id, true), []);
+  const reversions = (await target("GET", `/api/agents/${copy.id}/files/soul/versions`)).json();
+  assert.ok(reversions.some(({ revision }) => revision === earlierSoul.revision));
+});
+
+test("invalid archives and failed writes leave the agent roster and files intact", async (t) => {
+  const { app, dir } = appFixture(t, await fakeDsm(t));
+  const headers = await login(app, "owner");
+  const request = (method, url, payload) => app.inject({ method, url, headers, payload });
+  const { id } = (await request("POST", "/api/agents", agent)).json();
+  const archive = (await request("GET", `/api/agents/${id}/export`)).json();
+  const before = readdirSync(join(dir, "agents"));
+  const invalidFiles = { ...archive.files, "../file.md": "escape" };
+  assert.equal((await request("POST", "/api/agents/import", { ...archive, files: invalidFiles })).statusCode, 400);
+  assert.equal((await request("POST", "/api/agents/import", { ...archive, version: 2 })).statusCode, 400);
+  const templateRun = {
+    sourceId: 1, state: "done", task: "Past task", step: 1, error: null, chat: false, reply: "",
+    createdAt: null, startedAt: null, endedAt: null, tokens: {}, events: [],
+  };
+  assert.equal((await request("POST", "/api/agents/import", {
+    ...archive, runs: [{ ...templateRun, state: "running" }],
+  })).statusCode, 400);
+  assert.equal((await request("POST", "/api/agents/import", { ...archive, runs: [{
+    ...templateRun, events: [{ ts: "2026-11-01T03:10:00.000Z", kind: "done", payload: { result: { text: "invalid" } } }],
+  }] })).statusCode, 400);
+  const db = openDatabase(join(dir, "lab-agents.sqlite"));
+  t.after(() => db.close());
+  db.exec("CREATE TRIGGER fail_restore BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+  const failed = await request("POST", "/api/agents/import", { ...archive, runs: [templateRun] });
+  assert.equal(failed.statusCode, 500, failed.body);
+  assert.deepEqual(readdirSync(join(dir, "agents")), before);
+  assert.deepEqual((await request("GET", "/api/agents")).json().map((record) => record.id), [id]);
+  db.exec("DROP TRIGGER fail_restore");
+  assert.equal((await request("POST", "/api/agents/import", { ...archive, runs: [templateRun] })).statusCode, 201);
+});
 
 test("DSM discovery uses the highest version, sends OTP and maps authentication failures", async (t) => {
   const inspected = [];
