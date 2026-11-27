@@ -7,7 +7,7 @@ import { buildServer } from "../src/server.mjs";
 import { loadConfig } from "../src/config.mjs";
 import { designTokens } from "../ui/src/hexagon/tokens/designTokens.js";
 import { themeVariables } from "../ui/src/hexagon/tokens/themeVariables.js";
-import { latestRun, makeTrigger, triggerLabel } from "../ui/src/model.mjs";
+import { chatAgent, latestRun, makeTrigger, triggerLabel } from "../ui/src/model.mjs";
 
 test("the console serves its HTML and hashed bundles with local-only page policy", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "lab-ui-"));
@@ -66,4 +66,19 @@ test("console uses the active run and converts user form values into trigger API
     kind: "interval", spec: { minutes: 30, catchUp: "skip" },
   });
   assert.equal(triggerLabel({ enabled: true, kind: "interval", spec: { minutes: 30 } }), "Every 30 min");
+});
+
+test("chat opens the sole Executive Assistant by name or description and honors explicit agent links", () => {
+  const specialist = { id: 1, name: "MarketWatcher" };
+  const assistant = { id: 2, name: "Happy Singh", config: { description: "  Executive  Assistant " } };
+  const backup = { id: 3, name: "Assistant" };
+  const agents = [specialist, backup, assistant];
+  assert.equal(chatAgent(agents), assistant);
+  assert.equal(chatAgent(agents, "1"), specialist);
+  assert.equal(chatAgent(agents, "999"), undefined);
+  assert.equal(chatAgent([specialist, { ...assistant, name: "Executive Assistant", config: {} }]).id, assistant.id);
+  assert.equal(chatAgent([specialist, backup]), backup);
+  assert.equal(chatAgent([specialist]), undefined);
+  assert.equal(chatAgent([]), undefined);
+  assert.equal(chatAgent([...agents, { id: 4, name: "Executive Assistant" }]), undefined);
 });

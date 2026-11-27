@@ -64,9 +64,8 @@ export function AgentChat({ agent, api, data, go }) {
       action={agent && <a href={`#agents/${agent.id}/edit`}>Agent settings</a>} />
     <div className="chat-shell stack">
       <Card className="panel chat-controls">
-        <Field label="Agent"><select value={id ?? ""} onChange={(event) =>
-          go(event.target.value ? `chat/${event.target.value}` : "chat")}>
-          <option value="">Choose an agent</option>
+        <Field label="Agent"><select value={id ?? ""} onChange={(event) => go(`chat/${event.target.value}`)}>
+          <option value="" disabled>Choose an agent</option>
           {data.agents.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select></Field>
         {teammates.length > 0 && <p className="muted">Team · {teammates.map(({ name }) => name).join(", ")}</p>}

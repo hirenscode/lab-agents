@@ -29,6 +29,17 @@ export function latestRun(runs, agentId) {
   return own.find((run) => activeStates.has(run.state)) ?? own[0];
 }
 
+export function chatAgent(agents, selection) {
+  if (selection) return agents.find(({ id }) => String(id) === selection);
+
+  for (const role of ["executive assistant", "assistant"]) {
+    const matches = agents.filter(({ name, config }) => [name, config?.description].some((label) =>
+      label?.trim().toLowerCase().replace(/\s+/g, " ") === role));
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) return undefined;
+  }
+}
+
 export function agentAwareTrigger(triggers = []) {
   return triggers.find(({ kind }) => kind === "agent_aware");
 }

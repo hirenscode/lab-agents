@@ -5,7 +5,7 @@ Create the specialists once, then create an Executive Assistant to coordinate th
 1. Create **MarketWatcher**. Use a description such as “Looks up U.S. market closes and calculates unrealized profit or loss for the positions in my portfolio.” Enable **Agent Aware** and allow questions.
 2. Create **RealEstateWatcher**. Name its geography in the description and say which housing indicators it tracks. Enable **Agent Aware** and allow questions.
 3. Create **Executive Assistant** with a saved task such as “Coordinate my specialists, ask for missing details, and give me a concise answer with the data date and source.” In **Team**, select the two specialists and save.
-4. Open **Chat**, select **Executive Assistant**, and send “What was today's NVDA close and what is our unrealized profit or loss?” Chat links to the specialist's run. Its **Conversation** card shows the delegation and reply.
+4. Open **Chat** and send “What was today's NVDA close and what is our unrealized profit or loss?” Chat starts with your Executive Assistant when a single agent has that name or description. A single agent labeled **Assistant** also works when there is no Executive Assistant. Use the **Agent** menu to switch conversations. Chat links to the specialist's run, whose **Conversation** card shows the delegation and reply.
 
 ## MarketWatcher
 

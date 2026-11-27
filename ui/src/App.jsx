@@ -6,6 +6,7 @@ import { AgentHierarchy } from "./Hierarchy.jsx";
 import { AgentEditor, AgentHistory, Agents, DuplicateFinderPreset } from "./Agents.jsx";
 import { Button, Card, ErrorText, Field, Heading, Status } from "./common.jsx";
 import { ConfigProvider } from "./hexagon/utils/ConfigProvider.jsx";
+import { chatAgent } from "./model.mjs";
 import { RunView } from "./Run.jsx";
 import { AgentFiles, Brains } from "./Settings.jsx";
 import { SkillEditor, SkillsLibrary } from "./Skills.jsx";
@@ -13,7 +14,7 @@ import { ToolLibrary } from "./Tools.jsx";
 import "./styles.css";
 
 const anonymous = createApi();
-const route = () => window.location.hash.replace(/^#\/?/, "") || "agents";
+const route = () => window.location.hash.replace(/^#\/?/, "") || "chat";
 const navigate = (path) => { window.location.hash = path; };
 const initialTheme = () => {
   const saved = localStorage.getItem("lab-agents-theme");
@@ -21,7 +22,7 @@ const initialTheme = () => {
 };
 
 function Logo() {
-  return <a className="brand" href="#agents"><span className="brand-mark" aria-hidden="true"><span /></span>Agent Console</a>;
+  return <a className="brand" href="#chat"><span className="brand-mark" aria-hidden="true"><span /></span>Agent Console</a>;
 }
 
 function ThemeButton({ theme, switchTheme }) {
@@ -114,7 +115,10 @@ function Console({ session, onLogout, theme, switchTheme }) {
   if (data) {
     const common = { api, data, refresh, go: navigate, act };
     const agent = data.agents.find(({ id }) => String(id) === selection);
-    if (section === "chat") view = <AgentChat key={selection ?? "picker"} agent={agent} {...common} />;
+    if (section === "chat") {
+      const selected = chatAgent(data.agents, selection);
+      view = <AgentChat key={selected?.id ?? "picker"} agent={selected} {...common} />;
+    }
     else if (section === "skills" && selection === "new") view = <SkillEditor key="new" {...common} />;
     else if (section === "skills" && /^\d+$/.test(selection ?? "")) view = <SkillEditor key={selection} id={selection} {...common} />;
     else if (section === "skills" && !selection) view = <SkillsLibrary {...common} />;
