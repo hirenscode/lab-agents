@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Button, Card, Empty, ErrorText, Field, Heading, Status } from "./common.jsx";
-import { activeStates, agentAwareTrigger, latestRun, localZone, makeTrigger, triggerLabel, zones } from "./model.mjs";
+import { activeStates, agentAwareTrigger, formatDate, latestRun, localZone, makeTrigger, triggerLabel, zones } from "./model.mjs";
 import { ToolLibrary } from "./Tools.jsx";
 import { ExportAgent } from "./AgentTransfer.jsx";
 
@@ -192,6 +192,7 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
     <Heading title={agent ? "Edit " + agent.name : "New agent"} back={{ href: "#agents", label: "Agents" }}
       description="Choose a brain, decide when it should run, and add the tools it needs."
       action={agent ? <><ExportAgent id={agent.id} /><Button onClick={() => go(`agents/${agent.id}/files`)}>Agent files</Button>
+        <Button onClick={() => go(`agents/${agent.id}/queue`)}>Task queue</Button>
         <Button onClick={() => go(`agents/${agent.id}/history`)}>Run history</Button></>
         : <a href="#agents/presets/duplicate-finder">Duplicate Finder preset</a>} />
     <ErrorText message={error} />
@@ -320,6 +321,31 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
       </div>
     </form>
   </section>;
+}
+
+export function AgentTaskQueue({ agent, api, data, refresh, act }) {
+  const [busy, setBusy] = useState(false);
+  const pending = (data.triggers[agent.id] ?? []).filter(({ enabled, spec, next_run_at }) => enabled && spec.reminder && next_run_at)
+    .sort((a, b) => a.next_run_at.localeCompare(b.next_run_at) || a.id - b.id);
+  async function cancel(id) {
+    setBusy(true);
+    try {
+      await act(async () => {
+        await api(`/agents/${agent.id}/triggers/${id}`, { method: "DELETE" });
+        await refresh();
+      });
+    } finally { setBusy(false); }
+  }
+  return <>
+    <Heading title={agent.name + " task queue"} back={{ href: `#agents/${agent.id}/edit`, label: agent.name }} />
+    <Card className="list-card">
+      {pending.length ? pending.map(({ id, next_run_at: at, spec: { reminder } }) => <div className="list-row" key={id}>
+        <div><strong>{reminder.task}</strong><p><time dateTime={at}>{formatDate(at)}</time>
+          {" · "}<a href={`#runs/${reminder.sourceRunId}`}>Scheduling run</a></p></div>
+        <Button disabled={busy} onClick={() => cancel(id)}>Cancel task</Button>
+      </div>) : <Empty title="No scheduled tasks" />}
+    </Card>
+  </>;
 }
 
 export function AgentHistory({ agent, runs }) {

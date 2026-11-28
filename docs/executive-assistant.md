@@ -4,9 +4,11 @@ Create the specialists once, then create an Executive Assistant to coordinate th
 
 ## Scheduled follow-ups
 
-During a human chat, a tool-capable agent can schedule one follow-up for unfinished work. The default delay is three minutes, and you can ask for a delay of one to thirty minutes. Look for **Follow-up scheduled** in Chat to confirm the agent queued it. The result and its run log appear under the original reply. You can cancel while it is scheduled.
+Tool-capable agents can schedule their own tasks during a chat, a normal run, or a delegated task. They can queue multiple distinct tasks and schedule more work from a follow-up. The default delay is three minutes, and a task can be scheduled for up to a week later.
 
-Follow-ups use the agent's configured permissions and approval rules. A scheduled follow-up waits for the original chat run to finish and can run once after a server restart. The follow-up run can report a blocker in its reply.
+Open **Task queue** from Chat or the agent editor to see upcoming work and cancel it. For tasks the chat agent scheduled, Chat also shows the scheduled time and the eventual result under the original reply.
+
+The queue survives restarts and runs due tasks one at a time per agent. Each agent can have up to 12 pending tasks, and each run and its follow-ups can schedule up to 12 tasks in total. Scheduled actions use the agent's configured permissions and approval rules. A delegated question keeps its read-only scope.
 
 ## Set up the team
 

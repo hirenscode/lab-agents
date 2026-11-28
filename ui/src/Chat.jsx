@@ -18,6 +18,7 @@ function FollowUp({ reminder, cancel, cancelling }) {
       {!awaiting && <Status state={reminder.state}>{runLabels[reminder.state] ?? "Cancelled"}</Status>}
       {reminder.runId && <a href={`#runs/${reminder.runId}`}>Follow-up run log</a>}
     </div>
+    <p>{reminder.task}</p>
     {awaiting && <Button variant="plain" disabled={cancelling} onClick={cancel}>Cancel follow-up</Button>}
     {reminder.reply && <MarkdownAnswer text={reminder.reply} label="Follow-up reply" />}
     {reminder.error && <p className="muted">{reminder.error}</p>}
@@ -59,7 +60,7 @@ export function AgentChat({ agent, api, data, go }) {
 
   useEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [latest?.id, latest?.reply, latest?.reminder?.reply]);
+  }, [latest?.id, latest?.reply, latest?.reminders?.map(({ reply, state }) => reply + state).join("\0")]);
 
   async function send(event) {
     event.preventDefault();
@@ -81,15 +82,16 @@ export function AgentChat({ agent, api, data, go }) {
     try {
       await api(`/agents/${id}/triggers/${triggerId}`, { method: "DELETE" });
       version.current++;
-      setTurns((current) => current.map((turn) => turn.reminder?.triggerId === triggerId
-        ? { ...turn, reminder: { ...turn.reminder, state: "cancelled" } } : turn));
+      setTurns((current) => current.map((turn) => turn.reminders?.some((item) => item.triggerId === triggerId)
+        ? { ...turn, reminders: turn.reminders.map((item) => item.triggerId === triggerId ? { ...item, state: "cancelled" } : item) } : turn));
     } catch (err) { setError(err.message); }
     finally { setCancelling(null); }
   }
 
   return <>
     <Heading title={agent ? `Chat with ${agent.name}` : "Chat"}
-      action={agent && <a href={`#agents/${agent.id}/edit`}>Agent settings</a>} />
+      action={agent && <><a href={`#agents/${agent.id}/queue`}>Task queue</a>
+        <a href={`#agents/${agent.id}/edit`}>Agent settings</a></>} />
     <div className="chat-shell stack">
       <Card className="panel chat-controls">
         <Field label="Agent"><select value={id ?? ""} onChange={(event) => go(`chat/${event.target.value}`)}>
@@ -122,8 +124,8 @@ export function AgentChat({ agent, api, data, go }) {
                   : turn.error ? <p className="muted">{turn.error}</p>
                     : turn.state === "done" && <p className="muted">This run finished without a reply.</p>}
               </div>
-              {turn.reminder && <FollowUp reminder={turn.reminder} cancelling={cancelling !== null}
-                cancel={() => cancelFollowUp(turn.reminder.triggerId)} />}
+              {turn.reminders?.map((item) => <FollowUp key={item.triggerId} reminder={item} cancelling={cancelling !== null}
+                cancel={() => cancelFollowUp(item.triggerId)} />)}
             </li>)}
           </ol> : <p className="muted">Send a message to start the conversation.</p>}
           <form className="chat-composer" onSubmit={send}>

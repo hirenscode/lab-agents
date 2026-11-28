@@ -130,7 +130,7 @@ export function createAgentMessages(database) {
       reserve(rootOf(id), { ...access, web: access.web || webDerived }, true);
     },
     reserveFollowUp(id, sourceRunId, webDerived) {
-      const previous = readWorkflow.get(sourceRunId);
+      const previous = readWorkflow.get(rootOf(sourceRunId));
       reserve(id, { web: webDerived || previous?.web_access, files: previous?.file_changes });
     },
     prepare,

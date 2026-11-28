@@ -50,42 +50,68 @@ function fixture(t, { type, script, energy, toolOverride, now } = {}) {
 
 const selfRemind = (task, delay_minutes) => ({ function: { name: "self_reminder", arguments: { task, delay_minutes } } });
 
-test("a chat schedules one three-minute follow-up and displays the later reply in that turn", async (t) => {
+test("a chat queues distinct tasks in time order and shows a chained follow-up on the original turn", async (t) => {
   const clock = fakeClock();
   const { engine, db, pathGuard, state } = fixture(t, { type: "datetime", now: clock.now, script(input, step) {
     const hasReminder = input.tools.some(({ function: fn }) => fn.name === "self_reminder");
-    assert.equal(hasReminder, step < 3);
+    assert.equal(hasReminder, true);
     if (step === 1) {
-      assert.match(input.messages[0].content, /Before promising to retry/);
-      return answer("", [selfRemind("Retry the bookkeeper"), selfRemind("Duplicate request", 5)]);
+      assert.match(input.messages[0].content, /schedule it before promising/);
+      return answer("", [selfRemind("Retry the bookkeeper"), selfRemind("Check the ledger", 1), selfRemind("Check the ledger", 1)]);
     }
-    if (step === 2) return answer("A follow-up is scheduled.");
-    assert.match(input.messages[0].content, /one scheduled follow-up/);
-    assert.equal(input.messages.at(-1).content, "Retry the bookkeeper");
-    return answer("The retry completed.");
+    if (step === 2) return answer("Two tasks are scheduled.");
+    assert.match(input.messages[0].content, /This is a scheduled task/);
+    if (input.messages.at(-1).content === "Check the ledger") return answer("", [selfRemind("Verify the ledger again", 2)]);
+    if (input.messages.at(-1).role === "tool") return answer("The ledger was checked.");
+    return answer("The queued work completed.");
   } });
   let triggers = createTriggerService(db, { engine, pathGuard, now: clock.now });
   const { id } = engine.sendChat(1, 10, "Please ask the bookkeeper.");
   await state(id, "done");
-  const { reminder } = engine.chat(1, 10)[0];
-  assert.equal(reminder.state, "scheduled");
-  assert.equal(reminder.runAt, "2026-01-01T00:03:00.000Z");
-  assert.equal(triggers.list(1, 10).length, 1);
-  assert.equal(engine.events(1, id).filter(({ kind }) => kind === "reminder_scheduled").length, 1);
-  clock.advance(179_000);
+  const { reminders } = engine.chat(1, 10)[0];
+  assert.deepEqual(reminders.map(({ task, runAt, state }) => [task, runAt, state]), [
+    ["Check the ledger", "2026-01-01T00:01:00.000Z", "scheduled"],
+    ["Retry the bookkeeper", "2026-01-01T00:03:00.000Z", "scheduled"],
+  ]);
+  assert.equal(triggers.list(1, 10).length, 2);
+  assert.equal(engine.events(1, id).filter(({ kind }) => kind === "reminder_scheduled").length, 2);
+  clock.advance(59_000);
   await triggers.tick();
   assert.equal(engine.list(1).length, 1);
   await triggers.close();
   triggers = createTriggerService(db, { engine, pathGuard, now: clock.now });
-  clock.advance(1_000);
+  clock.advance(121_000);
   await triggers.tick();
-  await triggers.tick();
-  const later = engine.chat(1, 10)[0].reminder.runId;
-  await state(later, "done");
-  assert.equal(engine.chat(1, 10).length, 1);
-  assert.equal(engine.chat(1, 10)[0].reminder.reply, "The retry completed.");
   assert.equal(engine.list(1).length, 2);
+  const [earlier, later] = engine.chat(1, 10)[0].reminders;
+  assert.equal(earlier.task, "Check the ledger");
+  assert.equal(later.runId, null);
+  await state(earlier.runId, "done");
+  await triggers.tick();
+  const retry = engine.chat(1, 10)[0].reminders[1];
+  await state(retry.runId, "done");
+  clock.advance(120_000);
+  await triggers.tick();
+  const chained = engine.chat(1, 10)[0].reminders[2];
+  await state(chained.runId, "done");
+  assert.equal(engine.chat(1, 10).length, 1);
+  assert.deepEqual(engine.chat(1, 10)[0].reminders.map(({ reply }) => reply),
+    ["The ledger was checked.", "The queued work completed.", "The queued work completed."]);
+  assert.equal(engine.list(1).length, 4);
   await triggers.close();
+});
+
+test("a normal run can queue its own work up to the task limit", async (t) => {
+  const { engine, db, state, observed } = fixture(t, { type: "datetime", script(_input, step) {
+    if (step === 1) return answer("", Array.from({ length: 8 }, (_, i) => selfRemind(`Task ${i}`, i + 1)));
+    if (step === 2) return answer("", Array.from({ length: 5 }, (_, i) => selfRemind(`Later task ${i}`, 10_080)));
+    return answer("Queued work.");
+  } });
+  const run = engine.spawn(1, 10);
+  await state(run.id, "done");
+  assert.equal(db.prepare("SELECT count(*) AS count FROM triggers").get().count, 12);
+  assert.match(JSON.parse(observed[2].at(-1).content).error, /task limit/);
+  assert.equal(engine.events(1, run.id).filter(({ kind }) => kind === "reminder_scheduled").length, 12);
 });
 
 test("cancelling a pending follow-up preserves its status and prevents it from running", async (t) => {

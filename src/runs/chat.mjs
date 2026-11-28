@@ -20,11 +20,15 @@ export function createAgentChat(database) {
   `);
   const turn = database.prepare("SELECT 1 FROM agent_chat_turns WHERE run_id=?");
   const insert = database.prepare("INSERT INTO agent_chat_turns(run_id,owner_id,agent_id) VALUES(?,?,?)");
-  const reminderFor = database.prepare(`
+  const remindersFor = database.prepare(`
     SELECT t.id AS triggerId,t.enabled,json_extract(t.spec_json,'$.at') AS runAt,
+      json_extract(t.spec_json,'$.reminder.task') AS task, source.state AS sourceState,
       r.id,r.state,r.resume_json,r.error,r.ended_at
-    FROM triggers t LEFT JOIN runs r ON r.trigger_id=t.id AND r.agent_id=t.agent_id AND r.owner_id=?
-    WHERE t.agent_id=? AND t.kind='once' AND json_extract(t.spec_json,'$.reminder.sourceRunId')=?
+    FROM triggers t JOIN runs source ON source.id=json_extract(t.spec_json,'$.reminder.sourceRunId')
+    LEFT JOIN runs r ON r.trigger_id=t.id AND r.agent_id=t.agent_id AND r.owner_id=source.owner_id
+    WHERE source.owner_id=? AND t.agent_id=? AND t.kind='once'
+      AND coalesce(json_extract(t.spec_json,'$.reminder.rootRunId'),source.id)=?
+    ORDER BY runAt,t.id
   `);
 
   function answer(row) {
@@ -36,13 +40,11 @@ export function createAgentChat(database) {
     };
   }
 
-  function followUp(row, owner, agent) {
-    const reminder = reminderFor.get(owner, agent, row.id);
-    if (!reminder) return;
-    const { id, triggerId, enabled, runAt, state, error, ended_at } = reminder;
+  function followUp(reminder) {
+    const { id, triggerId, enabled, runAt, task, sourceState, state, error, ended_at } = reminder;
     const reply = state === "done" ? answer(reminder).reply : "";
-    const pending = enabled && !["failed", "killed"].includes(row.state);
-    return { triggerId, runId: id, runAt, state: state ?? (pending ? "scheduled" : "cancelled"),
+    const pending = enabled && !["failed", "killed"].includes(sourceState);
+    return { triggerId, runId: id, runAt, task, state: state ?? (pending ? "scheduled" : "cancelled"),
       reply, error, repliedAt: reply ? ended_at : null };
   }
 
@@ -65,12 +67,12 @@ export function createAgentChat(database) {
     list(owner, agent) {
       return turns.all(owner, agent, 40).reverse().map((row) => {
         const reply = row.state === "done" ? answer(row).reply : "";
-        const reminder = followUp(row, owner, agent);
+        const reminders = remindersFor.all(owner, agent, row.id).map(followUp);
         return {
           id: row.id, state: row.state, message: row.task, error: row.error, reply,
           sentAt: row.created_at, repliedAt: reply ? row.ended_at : null,
           delegations: delegated.all(row.id, owner),
-          ...(reminder && { reminder }),
+          ...(reminders.length && { reminders, reminder: reminders[0] }),
         };
       });
     },

@@ -61,10 +61,15 @@ export function createTriggerService(database, {
     return decode(row);
   };
   const visible = ({ cursor: _cursor, ...trigger }) => trigger;
+  const agentHasRunningTask = database.prepare(`
+    SELECT 1 FROM runs r JOIN triggers t ON t.id=r.trigger_id
+    WHERE r.agent_id=? AND r.state NOT IN ('done','failed','killed')
+      AND json_extract(t.spec_json,'$.reminder.sourceRunId') IS NOT NULL LIMIT 1
+  `);
 
   function save(owner, agentId, input, id) {
     agentWithTools(database, owner, agentId);
-    if (id !== undefined && read(agentId, id).spec.reminder) bad("Scheduled follow-ups can be cancelled from Chat.");
+    if (id !== undefined && read(agentId, id).spec.reminder) bad("Agent-scheduled tasks can be cancelled from the task queue.");
     const { kind, enabled = true } = input ?? {};
     if (typeof enabled !== "boolean") bad("Select whether the trigger is enabled");
     const spec = specFor(kind, input.spec ?? {}, pathGuard);
@@ -92,6 +97,10 @@ export function createTriggerService(database, {
     database.exec("BEGIN IMMEDIATE");
     let created = false;
     try {
+      if (followUp && shouldRun && agentHasRunningTask.get(agent.id)) {
+        database.exec("COMMIT");
+        return;
+      }
       const update = database.prepare(`
         UPDATE triggers SET next_run_at=?, enabled=?, cursor_json=?
         WHERE id=? AND enabled=1 AND next_run_at IS ? AND cursor_json=? AND spec_json=?
@@ -132,7 +141,7 @@ export function createTriggerService(database, {
       const current = now().getTime();
       const rows = database.prepare(`
         SELECT t.*,a.owner_id AS owner FROM triggers t JOIN agents a ON a.id=t.agent_id
-        WHERE t.enabled=1 AND a.archived_at IS NULL AND (t.kind='file_appears' OR t.next_run_at<=?) ORDER BY t.id
+        WHERE t.enabled=1 AND a.archived_at IS NULL AND (t.kind='file_appears' OR t.next_run_at<=?) ORDER BY t.next_run_at,t.id
       `).all(iso(current));
       for (const record of rows) {
         if (lifetime.signal.aborted) break;
@@ -144,16 +153,15 @@ export function createTriggerService(database, {
             continue;
           }
           if (row.spec.reminder) {
-            const { sourceRunId } = row.spec.reminder;
+            const { sourceRunId, rootRunId = sourceRunId } = row.spec.reminder;
             const origin = database.prepare(`
               SELECT r.state,json_extract(r.resume_json,'$.webDerived') AS webDerived
-              FROM runs r JOIN agent_chat_turns c ON r.id=c.run_id
-              WHERE r.id=? AND c.agent_id=? AND c.owner_id=?
+              FROM runs r WHERE r.id=? AND r.agent_id=? AND r.owner_id=?
             `).get(sourceRunId, row.agent_id, agent.owner_id);
             if (origin && !["done", "failed", "killed"].includes(origin.state)) continue;
             advance(row, { next: null, enabled: false, cursor: row.cursor }, {
               agent, occurrence: origin?.state === "done" ? row.next_run_at : null,
-              followUp: { sourceRunId, webDerived: origin?.webDerived === 1 },
+              followUp: { sourceRunId, rootRunId, webDerived: origin?.webDerived === 1 },
             });
             continue;
           }

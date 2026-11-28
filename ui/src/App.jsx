@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { createApi } from "./api.mjs";
 import { AgentChat } from "./Chat.jsx";
 import { AgentHierarchy } from "./Hierarchy.jsx";
-import { AgentEditor, AgentHistory, Agents, DuplicateFinderPreset } from "./Agents.jsx";
+import { AgentEditor, AgentHistory, AgentTaskQueue, Agents, DuplicateFinderPreset } from "./Agents.jsx";
 import { ImportAgent } from "./AgentTransfer.jsx";
 import { Button, Card, ErrorText, Field, Heading, Status } from "./common.jsx";
 import { ConfigProvider } from "./hexagon/utils/ConfigProvider.jsx";
@@ -132,6 +132,7 @@ function Console({ session, onLogout, theme, switchTheme }) {
     else if (section === "agents" && selection === "new") view = <AgentEditor key="new" {...common} />;
     else if (section === "agents" && agent && subview === "edit") view = <AgentEditor key={agent.id} agent={agent} {...common} />;
     else if (section === "agents" && agent && subview === "files") view = <AgentFiles key={agent.id} agent={agent} api={api} />;
+    else if (section === "agents" && agent && subview === "queue") view = <AgentTaskQueue key={agent.id} agent={agent} {...common} />;
     else if (section === "agents" && agent && subview === "history") view = <AgentHistory agent={agent} runs={data.runs.filter(({ agent_id }) => agent_id === agent.id)} />;
     else if (section === "agents" && !selection) view = <Agents {...common} />;
     else view = <Heading title="Page unavailable" back={{ href: "#agents", label: "Agents" }} />;

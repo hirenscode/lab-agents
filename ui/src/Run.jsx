@@ -18,7 +18,7 @@ function eventText(event, archiveSourceId) {
   </>;
   if (event.kind === "web_search_data") return <a href="https://search.brave.com/" target="_blank" rel="noreferrer">Brave Search</a>;
   if (event.kind === "reminder_scheduled" && typeof payload.runAt === "string" && Number.isFinite(Date.parse(payload.runAt))) {
-    return formatDate(payload.runAt);
+    return [formatDate(payload.runAt), typeof payload.task === "string" && payload.task].filter(Boolean).join(" · ");
   }
   if (event.kind === "delta" || (event.kind === "done" && payload.result)) return <LogOutput event={event} />;
   if (["agent_message", "agent_received", "agent_reply", "waiting_for_agent"].includes(event.kind) && payload.runId) {
