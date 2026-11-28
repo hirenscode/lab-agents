@@ -34,7 +34,7 @@ export function openServices(database, config, { now, brainClientFactory }) {
   const personality = createPersonalityFiles(config.dataDir, { now });
   const duplicateScan = createDuplicateWorker(join(config.dataDir, "lab-agents.sqlite"), config.mounts);
   const webSearch = createWebSearch(config.braveSearchApiKey);
-  const tools = createToolRegistry({ pathGuard, dataDir: config.dataDir, now, personality, duplicateScan, webSearch });
+  const tools = createToolRegistry({ database, pathGuard, dataDir: config.dataDir, now, personality, duplicateScan, webSearch });
   const brains = createBrainRegistry(database, { clientFactory: brainClientFactory, now });
   const sessions = createSessions(database, {
     dsm: createDsmAuth(config.dsmUrl), adminUsers: config.adminUsers, secure: config.secureCookies, now,

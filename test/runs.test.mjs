@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openDatabase } from "../src/db/database.mjs";
-import { createPathGuard } from "../src/safety/path-guard.mjs";
+import { createPathGuard, FILE_WRITE_PREFIX } from "../src/safety/path-guard.mjs";
+import { createPersonalityFiles } from "../src/personality/files.mjs";
 import { createToolRegistry } from "../src/tools/registry.mjs";
 import { createRunEngine } from "../src/runs/engine.mjs";
 import { trimMessages } from "../src/runs/energy.mjs";
@@ -16,7 +17,7 @@ import { waitFor } from "../test-support/wait.mjs";
 const answer = (content, tool_calls) => ({ message: { content, tool_calls }, usage: { prompt: 4, output: 2 } });
 const call = (id, args = {}) => ({ function: { name: `tool_${id}`, arguments: args } });
 
-function fixture(t, { type, script, energy, toolOverride, now } = {}) {
+function fixture(t, { type, script, energy, toolOverride, now, memory = false } = {}) {
   const folder = mkdtempSync(join(tmpdir(), "lab-runs-"));
   const db = openDatabase(":memory:");
   db.exec("INSERT INTO users(id,dsm_username,role,created_at) VALUES(1,'one','user','now'),(2,'two','user','now')");
@@ -29,21 +30,22 @@ function fixture(t, { type, script, energy, toolOverride, now } = {}) {
     db.exec("INSERT INTO agent_tools(agent_id,tool_instance_id,owner_id) VALUES(10,12,1)");
   }
   const pathGuard = createPathGuard([{ id: "files", directory: folder, mode: "write" }]);
-  const tools = createToolRegistry({ pathGuard, dataDir: folder });
+  const personality = memory ? createPersonalityFiles(folder) : undefined;
+  const tools = createToolRegistry({ database: db, pathGuard, dataDir: folder, personality });
   if (toolOverride) tools.run = toolOverride;
   let online = true;
   const observed = [];
   db.exec("INSERT INTO brains(id,name,url,priority) VALUES(1,'Fake','http://127.0.0.1:11434',1)");
   const brain = { id: 1 };
   const brains = { async select() {
-    return online ? { brain, model: "fake", client: { async chat(input) {
+    return online ? { brain, model: "fake", client: { async capabilities() { return memory ? ["tools"] : []; }, async chat(input) {
       observed.push(input.messages);
       return script ? script(input, observed.length) : answer("finished");
     } } } : null;
   } };
-  const engine = createRunEngine(db, { brains, tools, pathGuard, now });
+  const engine = createRunEngine(db, { brains, tools, pathGuard, now, personality });
   t.after(async () => { await engine.close(); db.close(); rmSync(folder, { recursive: true, force: true }); });
-  return { engine, db, folder, pathGuard, observed, online: (value) => { online = value; },
+  return { engine, db, folder, pathGuard, tools, personality, observed, online: (value) => { online = value; },
     state: (id, name) => waitFor(() => { const run = engine.get(1, id); return run.state === name && run; }),
   };
 }
@@ -285,7 +287,8 @@ test("file writer publishes the previewed bytes only after owner approval and re
   db.exec("DROP TRIGGER fail_write_audit");
   engine.decide(1, id, pending.id, "approved");
   await state(id, "done");
-  assert.deepEqual(readdirSync(join(folder, "reports")), ["snapshot.md"]);
+  assert.equal(readdirSync(join(folder, "reports")).filter((name) => name.startsWith(FILE_WRITE_PREFIX)).length, 1);
+  assert.equal(db.prepare("SELECT agent_id FROM agent_written_files").get().agent_id, 10);
   assert.equal(db.prepare("SELECT count(*) AS count FROM audit_log WHERE action='file_write'").get().count, 1);
   assert.deepEqual(JSON.parse(observed[1].at(-1).content), {
     decision: "approved", created: { path: writerArgs.path, bytes: Buffer.byteLength(writerArgs.content) },
@@ -312,6 +315,82 @@ test("file writer refuses to clobber a late arrival or write into a replaced fol
   mkdirSync(join(folder, "reports"));
   assert.throws(() => engine.decide(1, id, pending.id, "approved"), { code: "path_denied" });
   assert.equal(existsSync(output), false);
+});
+
+test("a file creator can update the same file after approval; another agent cannot", async (t) => {
+  const { engine, state, db, folder, tools, observed } = fixture(t, { type: "file_writer", script({ messages }) {
+    const last = messages.at(-1);
+    return last.role === "tool" ? answer("Finished.") : answer("", [call(12, { ...writerArgs, content: last.content })]);
+  } });
+  mkdirSync(join(folder, "reports"));
+  const output = join(folder, writerArgs.path);
+  const config = { type: "file_writer", name: "Tool", permission: "propose", scope: { mountId: "files" } };
+  const creation = engine.spawn(1, 10, "Original text.");
+  const { approvals: [first] } = await state(creation.id, "awaiting_approval");
+  engine.decide(1, creation.id, first.id, "approved");
+  await state(creation.id, "done");
+  await assert.rejects(tools.run(config, writerArgs, { userId: 1, agentId: 20 }), { code: "file_conflict" });
+  await assert.rejects(tools.run(config, writerArgs, { userId: 2, agentId: 10 }), { code: "file_conflict" });
+  const update = engine.spawn(1, 10, "Revised text.");
+  const { approvals: [pending] } = await state(update.id, "awaiting_approval");
+  assert.equal(pending.proposal.previous.content, "Original text.");
+  assert.equal(readFileSync(output, "utf8"), "Original text.");
+
+  db.exec(`CREATE TRIGGER fail_update_audit BEFORE INSERT ON audit_log WHEN NEW.action='file_update'
+    BEGIN SELECT RAISE(ABORT, 'update audit unavailable'); END`);
+  assert.throws(() => engine.decide(1, update.id, pending.id, "approved"), /update audit unavailable/);
+  assert.equal(readFileSync(output, "utf8"), "Revised text.");
+  db.exec("DROP TRIGGER fail_update_audit");
+  engine.decide(1, update.id, pending.id, "approved");
+  await state(update.id, "done");
+  assert.deepEqual(JSON.parse(observed.at(-1).at(-1).content), {
+    decision: "approved", updated: { path: writerArgs.path, bytes: Buffer.byteLength("Revised text.") },
+  });
+  assert.equal(readdirSync(join(folder, "reports")).filter((name) => name.startsWith(FILE_WRITE_PREFIX)).length, 1);
+  const last = engine.spawn(1, 10, "Third version.");
+  const { approvals: [lastPending] } = await state(last.id, "awaiting_approval");
+  engine.decide(1, last.id, lastPending.id, "approved");
+  await state(last.id, "done");
+  assert.equal(readFileSync(output, "utf8"), "Third version.");
+});
+
+test("a stale update cannot overwrite externally edited or replaced content", async (t) => {
+  const { engine, state, tools, output } = writerFixture(t);
+  const create = engine.spawn(1, 10);
+  const { approvals: [createProposal] } = await state(create.id, "awaiting_approval");
+  engine.decide(1, create.id, createProposal.id, "approved");
+  await state(create.id, "done");
+  const update = engine.spawn(1, 10);
+  const { approvals: [updateProposal] } = await state(update.id, "awaiting_approval");
+  writeFileSync(output, "User's in-place change.");
+  assert.throws(() => engine.decide(1, update.id, updateProposal.id, "approved"), { code: "file_conflict" });
+  assert.equal(readFileSync(output, "utf8"), "User's in-place change.");
+  writeFileSync(output + ".external", writerArgs.content);
+  renameSync(output + ".external", output);
+  const config = { type: "file_writer", name: "Tool", permission: "propose", scope: { mountId: "files" } };
+  await assert.rejects(tools.run(config, writerArgs, { userId: 1, agentId: 10 }), { code: "file_conflict" });
+});
+
+test("an agent without saved tools can propose and append to its own memory with approval", async (t) => {
+  const remember = (args) => ({ function: { name: "remember", arguments: args } });
+  const { engine, state, personality, observed } = fixture(t, { memory: true, script(input, step) {
+    assert.ok(input.tools.some(({ function: fn }) => fn.name === "remember"));
+    return step === 1 ? answer("", [
+      remember({ content: "Target another file", file: "soul" }),
+      remember({ content: "The user prefers metric units." }),
+    ]) : answer("Remembered.");
+  } });
+  const { id } = engine.sendChat(1, 10, "Remember that I prefer metric units.");
+  const { approvals: [pending] } = await state(id, "awaiting_approval");
+  assert.equal(pending.proposal.name, "memory");
+  assert.equal(pending.proposal.selfMemory, true);
+  assert.equal(personality.get({ id: 10 }, "memory").content, "");
+  assert.throws(() => engine.decide(2, id, pending.id, "approved"), { code: "not_found" });
+  engine.decide(1, id, pending.id, "approved");
+  await state(id, "done");
+  assert.match(personality.get({ id: 10 }, "memory").content, /prefers metric units/);
+  assert.equal(personality.get({ id: 10 }, "soul").content, "");
+  assert.match(observed[1].find(({ role }) => role === "tool").content, /short memory entry/);
 });
 
 test("long playbooks share the system budget and preserve the current task", () => {

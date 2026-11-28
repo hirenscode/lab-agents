@@ -203,10 +203,14 @@ function Approval({ approval, run, busy, update }) {
     {fileMove ? <><p>Move <strong>{proposal.path}</strong> to quarantine.</p>
       {proposal.keep && <p className="muted">Keep {proposal.keep.path}</p>}</> :
       proposal.kind === "file_write" ? <>
-        <p>Create <strong>{[proposal.scope.mountId, proposal.scope.folder, proposal.path].filter(Boolean).join("/")}</strong>.</p>
+        <p>{proposal.previous ? "Update" : "Create"} <strong>{[proposal.scope.mountId, proposal.scope.folder, proposal.path].filter(Boolean).join("/")}</strong>.</p>
+        {proposal.previous && <details>
+          <summary>Previous text</summary>
+          <pre className="proposal-text">{proposal.previous.content}</pre>
+        </details>}
         <pre className="proposal-text">{proposal.content}</pre>
       </> :
-      <><p>Update <strong>{proposal.name}.md</strong>{proposal.source === "web" && " from web reference data"}.</p>
+      <><p>{["memory", "learning"].includes(proposal.name) ? "Add to" : "Update"} <strong>{proposal.name}.md</strong>{proposal.source === "web" && " from web reference data"}.</p>
         <pre className="proposal-text">{proposal.content}</pre></>}
     {pending && <div className="actions">
       <Button variant="primary" disabled={busy} onClick={() => update(path, { decision: "approved" })}>

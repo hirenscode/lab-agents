@@ -57,6 +57,8 @@ Use this for stable details the agent should recall, such as your preferred unit
 >
 > Track the Fremont, California market. Use USD and name the reporting period in every summary.
 
+Tool-capable agents can use **Remember** to propose additions to their own memory from chats and task runs. Approve the entry in the run to append it. The Personality Proposal tool remains available when you want an agent to propose changes to its other editable files.
+
 ## `learning.md` · Lessons from experience
 
 Use this for observations that should improve future work. Capture what happened and what the agent should do when the same situation comes up again.

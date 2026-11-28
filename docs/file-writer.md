@@ -1,6 +1,8 @@
 # File Writer
 
-Use File Writer to save agent output as a new UTF-8 text file, such as a Markdown report, CSV export, or JSON snapshot. You review the destination and exact text before approving. Each file can contain up to 16 KiB. Use a fresh filename for each report.
+Use File Writer to create and maintain UTF-8 text files, such as Markdown reports, CSV exports, or JSON snapshots. The same agent can propose later updates to a file it created through File Writer once ownership tracking is available. Each file can contain up to 16 KiB.
+
+You review the destination and exact new text before approving. An update also shows the previous text. Lab Agents checks that the file still matches the reviewed version before saving. Files that predate ownership tracking and files created outside Lab Agents are protected. Use a new filename to start an agent-maintained copy.
 
 ## Configure a writable share
 
@@ -13,7 +15,7 @@ environment:
   LAB_AGENTS_MOUNTS: '[{"id":"agent-outputs","directory":"/agent-outputs","mode":"write"}]'
 ```
 
-Keep the app's existing `/data` mount and preserve any existing records in `LAB_AGENTS_MOUNTS`. Recreate the container to apply the share configuration. Use a filesystem that supports hard links, which File Writer uses to publish a complete file while leaving existing files intact.
+Keep the app's existing `/data` mount and preserve any existing records in `LAB_AGENTS_MOUNTS`. Recreate the container to apply the share configuration. Use a filesystem that supports hard links. Lab Agents uses hidden `.lab-agents-write-*` entries to track the exact files agents have created.
 
 ## Set up the tool
 
@@ -21,4 +23,4 @@ Keep the app's existing `/data` mount and preserve any existing records in `LAB_
 2. Select the writable share. Enter an existing folder such as `reports/daily`, or leave it blank to use the share root.
 3. Save the setup and attach it to your agent. The existing tool rules place web access and file-changing tools on separate agents.
 4. Ask the agent to save its output to a relative filename, such as `summary-2026-11-26.md`. Any subfolder in the filename must already exist.
-5. Open the run and review **Waiting for your approval**. Approve to create the file or reject to leave the folder unchanged.
+5. Open the run and review **Waiting for your approval**. Approve the creation or update, or reject the proposal.

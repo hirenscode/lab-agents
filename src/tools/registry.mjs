@@ -44,7 +44,7 @@ function validate(value, schema) {
 }
 
 export function createToolRegistry({ pathGuard, dataDir, fetchAllowed = createUrlGuard(), now = () => new Date(),
-  duplicateScan = scanCandidates, personality, webSearch } = {}) {
+  duplicateScan = scanCandidates, personality, webSearch, database } = {}) {
   const types = [
     {
       id: "datetime", permission: "read", scopeSchema: object(), argsSchema: object({ timeZone: string }, []),
@@ -85,13 +85,13 @@ export function createToolRegistry({ pathGuard, dataDir, fetchAllowed = createUr
     {
       id: "file_writer", permission: "propose", scopeSchema: mountScope,
       argsSchema: object({
-        path: { ...string, description: "New relative filename. Any parent subfolder must already exist." },
+        path: { ...string, description: "Relative filename to create or update. Any parent subfolder must already exist." },
         content: { type: "string", maxLength: MAX_FILE_BYTES, description: "The exact UTF-8 text to save, up to 16 KiB." },
       }),
-      describe: (scope) => `Propose creating a new text file inside ${fileDescription(scope)}. The owner must approve it. ` +
-        "Existing files cannot be overwritten. Use a relative filename.",
-      run(args, { scope }, signal) {
-        return { proposal: prepareFileWrite({ ...args, pathGuard, scope, signal }) };
+      describe: (scope) => `Propose creating a text file inside ${fileDescription(scope)} or updating a file you created. ` +
+        "The owner must approve each write. Use a relative path and provide the complete new text.",
+      run(args, { scope, userId, agentId }, signal) {
+        return { proposal: prepareFileWrite({ ...args, database, pathGuard, scope, userId, agentId, signal }) };
       },
     },
     {
