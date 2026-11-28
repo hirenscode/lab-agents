@@ -9,11 +9,27 @@ function ChatTime({ value }) {
   return value ? <time className="chat-time" dateTime={value}>{chatDateTime.format(new Date(value))}</time> : null;
 }
 
+function FollowUp({ reminder, cancel, cancelling }) {
+  const awaiting = reminder.state === "scheduled";
+  return <div className="chat-message">
+    <div className="chat-meta">
+      <strong>{awaiting ? "Follow-up scheduled" : "Follow-up"}</strong>
+      <ChatTime value={reminder.repliedAt ?? reminder.runAt} />
+      {!awaiting && <Status state={reminder.state}>{runLabels[reminder.state] ?? "Cancelled"}</Status>}
+      {reminder.runId && <a href={`#runs/${reminder.runId}`}>Follow-up run log</a>}
+    </div>
+    {awaiting && <Button variant="plain" disabled={cancelling} onClick={cancel}>Cancel follow-up</Button>}
+    {reminder.reply && <MarkdownAnswer text={reminder.reply} label="Follow-up reply" />}
+    {reminder.error && <p className="muted">{reminder.error}</p>}
+  </div>;
+}
+
 export function AgentChat({ agent, api, data, go }) {
   const [turns, setTurns] = useState(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [cancelling, setCancelling] = useState(null);
   const list = useRef(null);
   const version = useRef(0);
   const id = agent?.id;
@@ -43,7 +59,7 @@ export function AgentChat({ agent, api, data, go }) {
 
   useEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [latest?.id, latest?.reply]);
+  }, [latest?.id, latest?.reply, latest?.reminder?.reply]);
 
   async function send(event) {
     event.preventDefault();
@@ -57,6 +73,18 @@ export function AgentChat({ agent, api, data, go }) {
       setDraft("");
     } catch (err) { setError(err.message); }
     finally { setSending(false); }
+  }
+
+  async function cancelFollowUp(triggerId) {
+    setCancelling(triggerId);
+    setError("");
+    try {
+      await api(`/agents/${id}/triggers/${triggerId}`, { method: "DELETE" });
+      version.current++;
+      setTurns((current) => current.map((turn) => turn.reminder?.triggerId === triggerId
+        ? { ...turn, reminder: { ...turn.reminder, state: "cancelled" } } : turn));
+    } catch (err) { setError(err.message); }
+    finally { setCancelling(null); }
   }
 
   return <>
@@ -94,6 +122,8 @@ export function AgentChat({ agent, api, data, go }) {
                   : turn.error ? <p className="muted">{turn.error}</p>
                     : turn.state === "done" && <p className="muted">This run finished without a reply.</p>}
               </div>
+              {turn.reminder && <FollowUp reminder={turn.reminder} cancelling={cancelling !== null}
+                cancel={() => cancelFollowUp(turn.reminder.triggerId)} />}
             </li>)}
           </ol> : <p className="muted">Send a message to start the conversation.</p>}
           <form className="chat-composer" onSubmit={send}>

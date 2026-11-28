@@ -64,7 +64,7 @@ export function createTriggerService(database, {
 
   function save(owner, agentId, input, id) {
     agentWithTools(database, owner, agentId);
-    if (id !== undefined) read(agentId, id);
+    if (id !== undefined && read(agentId, id).spec.reminder) bad("Scheduled follow-ups can be cancelled from Chat.");
     const { kind, enabled = true } = input ?? {};
     if (typeof enabled !== "boolean") bad("Select whether the trigger is enabled");
     const spec = specFor(kind, input.spec ?? {}, pathGuard);
@@ -87,7 +87,7 @@ export function createTriggerService(database, {
     return visible(read(agentId, id));
   }
 
-  function advance(row, patch, { occurrence, timedOut = false, agent }) {
+  function advance(row, patch, { occurrence, timedOut = false, agent, followUp }) {
     const shouldRun = occurrence && (row.spec.catchUp === "run_once" || (!timedOut && available(agent)));
     database.exec("BEGIN IMMEDIATE");
     let created = false;
@@ -98,7 +98,7 @@ export function createTriggerService(database, {
       `).run(patch.next, Number(patch.enabled), JSON.stringify(patch.cursor), row.id, row.next_run_at,
         JSON.stringify(row.cursor), JSON.stringify(row.spec));
       if (update.changes && shouldRun) {
-        engine.spawn(agent.owner_id, agent.id, undefined, { triggerId: row.id, occurrence, defer: true });
+        engine.spawn(agent.owner_id, agent.id, row.spec.reminder?.task, { triggerId: row.id, occurrence, defer: true, followUp });
         created = true;
       }
       database.exec("COMMIT");
@@ -143,6 +143,20 @@ export function createTriggerService(database, {
             await pollFile(row, agent, current);
             continue;
           }
+          if (row.spec.reminder) {
+            const { sourceRunId } = row.spec.reminder;
+            const origin = database.prepare(`
+              SELECT r.state,json_extract(r.resume_json,'$.webDerived') AS webDerived
+              FROM runs r JOIN agent_chat_turns c ON r.id=c.run_id
+              WHERE r.id=? AND c.agent_id=? AND c.owner_id=?
+            `).get(sourceRunId, row.agent_id, agent.owner_id);
+            if (origin && !["done", "failed", "killed"].includes(origin.state)) continue;
+            advance(row, { next: null, enabled: false, cursor: row.cursor }, {
+              agent, occurrence: origin?.state === "done" ? row.next_run_at : null,
+              followUp: { sourceRunId, webDerived: origin?.webDerived === 1 },
+            });
+            continue;
+          }
           const due = Date.parse(row.next_run_at);
           let next = null;
           if (row.kind === "interval") {
@@ -169,7 +183,11 @@ export function createTriggerService(database, {
     },
     remove(owner, agentId, id) {
       agentWithTools(database, owner, agentId);
-      read(agentId, id);
+      if (read(agentId, id).spec.reminder) {
+        const result = database.prepare("UPDATE triggers SET enabled=0,next_run_at=NULL WHERE id=? AND agent_id=? AND enabled=1").run(id, agentId);
+        if (!result.changes) throw new SafetyError("in_use", "This follow-up has already started or was cancelled.");
+        return;
+      }
       database.prepare("DELETE FROM triggers WHERE id=? AND agent_id=?").run(id, agentId);
     },
     start() {

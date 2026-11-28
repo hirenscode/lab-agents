@@ -20,6 +20,12 @@ export function createAgentChat(database) {
   `);
   const turn = database.prepare("SELECT 1 FROM agent_chat_turns WHERE run_id=?");
   const insert = database.prepare("INSERT INTO agent_chat_turns(run_id,owner_id,agent_id) VALUES(?,?,?)");
+  const reminderFor = database.prepare(`
+    SELECT t.id AS triggerId,t.enabled,json_extract(t.spec_json,'$.at') AS runAt,
+      r.id,r.state,r.resume_json,r.error,r.ended_at
+    FROM triggers t LEFT JOIN runs r ON r.trigger_id=t.id AND r.agent_id=t.agent_id AND r.owner_id=?
+    WHERE t.agent_id=? AND t.kind='once' AND json_extract(t.spec_json,'$.reminder.sourceRunId')=?
+  `);
 
   function answer(row) {
     const saved = JSON.parse(row.resume_json);
@@ -28,6 +34,16 @@ export function createAgentChat(database) {
       reply: last?.role === "assistant" && !last.tool_calls?.length ? last.content : "",
       webDerived: saved.webDerived === true,
     };
+  }
+
+  function followUp(row, owner, agent) {
+    const reminder = reminderFor.get(owner, agent, row.id);
+    if (!reminder) return;
+    const { id, triggerId, enabled, runAt, state, error, ended_at } = reminder;
+    const reply = state === "done" ? answer(reminder).reply : "";
+    const pending = enabled && !["failed", "killed"].includes(row.state);
+    return { triggerId, runId: id, runAt, state: state ?? (pending ? "scheduled" : "cancelled"),
+      reply, error, repliedAt: reply ? ended_at : null };
   }
 
   return {
@@ -49,10 +65,12 @@ export function createAgentChat(database) {
     list(owner, agent) {
       return turns.all(owner, agent, 40).reverse().map((row) => {
         const reply = row.state === "done" ? answer(row).reply : "";
+        const reminder = followUp(row, owner, agent);
         return {
           id: row.id, state: row.state, message: row.task, error: row.error, reply,
           sentAt: row.created_at, repliedAt: reply ? row.ended_at : null,
           delegations: delegated.all(row.id, owner),
+          ...(reminder && { reminder }),
         };
       });
     },

@@ -55,7 +55,7 @@ export function Agents({ api, data, refresh, go, act }) {
         const active = activeStates.has(run?.state);
         const triggers = data.triggers[agent.id] ?? [];
         const awareness = agentAwareTrigger(triggers);
-        const trigger = triggers.find(({ enabled, kind }) => enabled && kind !== "agent_aware");
+        const trigger = triggers.find(({ enabled, kind, spec }) => enabled && kind !== "agent_aware" && !spec.reminder);
         const scheduled = trigger && trigger.kind !== "manual";
         const state = active ? run.state : scheduled ? "scheduled" : "idle";
         return <tr key={agent.id}>
@@ -98,7 +98,7 @@ function dateInput(value) {
 
 export function AgentEditor({ agent, data, api, refresh, go }) {
   const triggers = data.triggers[agent?.id] ?? [];
-  const trigger = triggers.find(({ kind }) => kind !== "agent_aware");
+  const trigger = triggers.find(({ kind, spec }) => kind !== "agent_aware" && !spec.reminder);
   const awareness = agentAwareTrigger(triggers);
   const [form, setForm] = useState(() => ({
     name: agent?.name ?? "", description: agent?.config.description ?? "", task: agent?.config.task ?? "",

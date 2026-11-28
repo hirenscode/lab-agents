@@ -129,6 +129,10 @@ export function createAgentMessages(database) {
       const access = toolCapabilities(tools);
       reserve(rootOf(id), { ...access, web: access.web || webDerived }, true);
     },
+    reserveFollowUp(id, sourceRunId, webDerived) {
+      const previous = readWorkflow.get(sourceRunId);
+      reserve(id, { web: webDerived || previous?.web_access, files: previous?.file_changes });
+    },
     prepare,
     insert(owner, root, parent, child, mode, inputWeb) {
       const row = database.prepare(`

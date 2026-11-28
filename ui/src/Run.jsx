@@ -6,6 +6,7 @@ import { appendLogEvent, filterLog, logFilters } from "./run-log.mjs";
 
 const logLabels = {
   delta: "Response", weather_data: "Weather source", web_search_data: "Search source", agent_message: "Message sent",
+  reminder_scheduled: "Follow-up scheduled",
   agent_received: "Message received", agent_reply: "Agent reply",
 };
 
@@ -16,6 +17,9 @@ function eventText(event, archiveSourceId) {
     {" · Location data by "}<a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
   </>;
   if (event.kind === "web_search_data") return <a href="https://search.brave.com/" target="_blank" rel="noreferrer">Brave Search</a>;
+  if (event.kind === "reminder_scheduled" && typeof payload.runAt === "string" && Number.isFinite(Date.parse(payload.runAt))) {
+    return formatDate(payload.runAt);
+  }
   if (event.kind === "delta" || (event.kind === "done" && payload.result)) return <LogOutput event={event} />;
   if (["agent_message", "agent_received", "agent_reply", "waiting_for_agent"].includes(event.kind) && payload.runId) {
     return <>{archiveSourceId ? <>{payload.agentName} · Source run #{payload.runId}</>

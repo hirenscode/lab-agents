@@ -2,6 +2,14 @@
 
 Create the specialists once, then create an Executive Assistant to coordinate them. You can also open **Chat** directly with any saved agent. A chat message starts its own run and preserves the agent's saved task and schedule. Chat history is saved. Recent completed turns can provide context for follow-up questions.
 
+## Scheduled follow-ups
+
+During a human chat, a tool-capable agent can schedule one follow-up for unfinished work. The default delay is three minutes, and you can ask for a delay of one to thirty minutes. Look for **Follow-up scheduled** in Chat to confirm the agent queued it. The result and its run log appear under the original reply. You can cancel while it is scheduled.
+
+Follow-ups use the agent's configured permissions and approval rules. A scheduled follow-up waits for the original chat run to finish and can run once after a server restart. The follow-up run can report a blocker in its reply.
+
+## Set up the team
+
 1. Create **MarketWatcher**. Use a description such as “Looks up U.S. market closes and calculates unrealized profit or loss for the positions in my portfolio.” Enable **Agent Aware** and allow questions.
 2. Create **RealEstateWatcher**. Name its geography in the description and say which housing indicators it tracks. Enable **Agent Aware** and allow questions.
 3. Create **Executive Assistant** with a saved task such as “Coordinate my specialists, ask for missing details, and give me a concise answer with the data date and source.” In **Team**, select the two specialists and save.

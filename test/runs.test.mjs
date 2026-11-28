@@ -9,12 +9,14 @@ import { createToolRegistry } from "../src/tools/registry.mjs";
 import { createRunEngine } from "../src/runs/engine.mjs";
 import { trimMessages } from "../src/runs/energy.mjs";
 import { streamRunEvents } from "../src/runs/sse.mjs";
+import { createTriggerService } from "../src/triggers/service.mjs";
+import { fakeClock } from "../test-support/fake-clock.mjs";
 import { waitFor } from "../test-support/wait.mjs";
 
 const answer = (content, tool_calls) => ({ message: { content, tool_calls }, usage: { prompt: 4, output: 2 } });
 const call = (id, args = {}) => ({ function: { name: `tool_${id}`, arguments: args } });
 
-function fixture(t, { type, script, energy, toolOverride } = {}) {
+function fixture(t, { type, script, energy, toolOverride, now } = {}) {
   const folder = mkdtempSync(join(tmpdir(), "lab-runs-"));
   const db = openDatabase(":memory:");
   db.exec("INSERT INTO users(id,dsm_username,role,created_at) VALUES(1,'one','user','now'),(2,'two','user','now')");
@@ -39,12 +41,86 @@ function fixture(t, { type, script, energy, toolOverride } = {}) {
       return script ? script(input, observed.length) : answer("finished");
     } } } : null;
   } };
-  const engine = createRunEngine(db, { brains, tools, pathGuard });
+  const engine = createRunEngine(db, { brains, tools, pathGuard, now });
   t.after(async () => { await engine.close(); db.close(); rmSync(folder, { recursive: true, force: true }); });
-  return { engine, db, folder, observed, online: (value) => { online = value; },
+  return { engine, db, folder, pathGuard, observed, online: (value) => { online = value; },
     state: (id, name) => waitFor(() => { const run = engine.get(1, id); return run.state === name && run; }),
   };
 }
+
+const selfRemind = (task, delay_minutes) => ({ function: { name: "self_reminder", arguments: { task, delay_minutes } } });
+
+test("a chat schedules one three-minute follow-up and displays the later reply in that turn", async (t) => {
+  const clock = fakeClock();
+  const { engine, db, pathGuard, state } = fixture(t, { type: "datetime", now: clock.now, script(input, step) {
+    const hasReminder = input.tools.some(({ function: fn }) => fn.name === "self_reminder");
+    assert.equal(hasReminder, step < 3);
+    if (step === 1) {
+      assert.match(input.messages[0].content, /Before promising to retry/);
+      return answer("", [selfRemind("Retry the bookkeeper"), selfRemind("Duplicate request", 5)]);
+    }
+    if (step === 2) return answer("A follow-up is scheduled.");
+    assert.match(input.messages[0].content, /one scheduled follow-up/);
+    assert.equal(input.messages.at(-1).content, "Retry the bookkeeper");
+    return answer("The retry completed.");
+  } });
+  let triggers = createTriggerService(db, { engine, pathGuard, now: clock.now });
+  const { id } = engine.sendChat(1, 10, "Please ask the bookkeeper.");
+  await state(id, "done");
+  const { reminder } = engine.chat(1, 10)[0];
+  assert.equal(reminder.state, "scheduled");
+  assert.equal(reminder.runAt, "2026-01-01T00:03:00.000Z");
+  assert.equal(triggers.list(1, 10).length, 1);
+  assert.equal(engine.events(1, id).filter(({ kind }) => kind === "reminder_scheduled").length, 1);
+  clock.advance(179_000);
+  await triggers.tick();
+  assert.equal(engine.list(1).length, 1);
+  await triggers.close();
+  triggers = createTriggerService(db, { engine, pathGuard, now: clock.now });
+  clock.advance(1_000);
+  await triggers.tick();
+  await triggers.tick();
+  const later = engine.chat(1, 10)[0].reminder.runId;
+  await state(later, "done");
+  assert.equal(engine.chat(1, 10).length, 1);
+  assert.equal(engine.chat(1, 10)[0].reminder.reply, "The retry completed.");
+  assert.equal(engine.list(1).length, 2);
+  await triggers.close();
+});
+
+test("cancelling a pending follow-up preserves its status and prevents it from running", async (t) => {
+  const clock = fakeClock();
+  const { engine, db, pathGuard, state } = fixture(t, { type: "datetime", now: clock.now,
+    script: (_input, step) => step === 1 ? answer("", [selfRemind("Retry later", 1)]) : answer("Scheduled.") });
+  const triggers = createTriggerService(db, { engine, pathGuard, now: clock.now });
+  const { id } = engine.sendChat(1, 10, "Retry if needed.");
+  await state(id, "done");
+  const { triggerId } = engine.chat(1, 10)[0].reminder;
+  assert.throws(() => triggers.remove(2, 10, triggerId), { code: "not_found" });
+  assert.throws(() => triggers.save(1, 10, { kind: "manual" }, triggerId), { code: "invalid_trigger" });
+  triggers.remove(1, 10, triggerId);
+  clock.advance(180_000);
+  await triggers.tick();
+  assert.equal(engine.chat(1, 10)[0].reminder.state, "cancelled");
+  assert.equal(engine.list(1).length, 1);
+  await triggers.close();
+});
+
+test("a follow-up inherits web provenance even after the original agent's tools change", async (t) => {
+  const clock = fakeClock();
+  const { engine, db, pathGuard, state } = fixture(t, { type: "web_search", now: clock.now,
+    script: (_input, step) => step === 1 ? answer("", [call(12, { query: "public info" }), selfRemind("Check again", 1)]) : answer("Scheduled."),
+    toolOverride: async () => ({ source: "web" }) });
+  const triggers = createTriggerService(db, { engine, pathGuard, now: clock.now });
+  const { id } = engine.sendChat(1, 10, "Look up public information.");
+  await state(id, "done");
+  db.exec(`UPDATE tool_instances SET type='file_writer', permission='propose', scope_json='{"mountId":"files"}' WHERE id=12`);
+  clock.advance(60_000);
+  await triggers.tick();
+  const { runId } = engine.chat(1, 10)[0].reminder;
+  assert.match((await state(runId, "failed")).error, /cannot combine web access with file-changing tools/);
+  await triggers.close();
+});
 
 test("scripted run calls tools, records usage and streams terminal events", async (t) => {
   const { engine, state, observed } = fixture(t, { type: "datetime", script: (_input, step) => step === 1
