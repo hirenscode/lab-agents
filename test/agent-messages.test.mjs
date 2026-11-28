@@ -51,10 +51,10 @@ function fixture(t, initialScript, now) {
       .run(id, owner, type, type === "agent_message" ? "Contact agent" : type, JSON.stringify(scope), permission);
     database.prepare("INSERT INTO agent_tools(agent_id,tool_instance_id,owner_id) VALUES(?,?,?)").run(agent, id, owner);
   }
-  function awareness(agentId, mode = "both", enabled = true) {
+  function awareness(agentId, mode = "both", enabled = true, id) {
     const owner = agentId === 40 ? 2 : 1;
     return createTriggerService(database, { engine, pathGuard })
-      .save(owner, agentId, { kind: "agent_aware", enabled, spec: { mode } });
+      .save(owner, agentId, { kind: "agent_aware", enabled, spec: { mode } }, id);
   }
   t.after(async () => {
     await engine.close();
@@ -63,6 +63,9 @@ function fixture(t, initialScript, now) {
   });
   return {
     shared, addTool, awareness,
+    detachTool(agent, tool) {
+      database.prepare("DELETE FROM agent_tools WHERE agent_id=? AND tool_instance_id=?").run(agent, tool);
+    },
     get skills() { return createSkillStore(database); },
     attachSkill(agent, skill) {
       database.prepare("INSERT INTO agent_skills(agent_id,skill_id,owner_id) VALUES(?,?,1)").run(agent, skill);
@@ -247,10 +250,13 @@ test("a web result is marked web-derived and blocks a later file-changing delega
   f.addTool(12, 10, "agent_message", { agentId: 30 });
   f.addTool(21, 20, "web_fetch", { allowedDomains: ["example.com"] });
   f.addTool(31, 30, "file_mover", { mountId: "share" }, "propose");
-  await f.waiting(f.engine.spawn(1, 10).id, "done");
+  const parent = f.engine.spawn(1, 10);
+  await f.waiting(parent.id, "done");
   assert.equal(f.messages().length, 1);
   assert.equal(outputs[0].source, "web");
   assert.match(outputs[1].error, /web access with file-changing tools/);
+  const blocked = f.engine.events(1, parent.id).find(({ kind }) => kind === "agent_message_denied");
+  assert.deepEqual(blocked.payload, { tool: "Contact agent", error: outputs[1].error });
 });
 
 test("a human chats with the same assistant, which delegates by specialty and remembers completed turns", async (t) => {
@@ -293,6 +299,63 @@ test("a human chats with the same assistant, which delegates by specialty and re
   await f.waiting(second.id, "done");
   assert.deepEqual(f.engine.chat(1, 10).map(({ delegations }) => delegations.map(({ name }) => name)), [["Receiver"], ["Helper"]]);
   assert.equal(f.savedTask(10), "Coordinate the team");
+});
+
+test("a new assistant chat can delegate file changes after earlier web replies", async (t) => {
+  let callerContext;
+  const f = fixture(t, (agent, input) => {
+    const last = input.messages.at(-1);
+    if (last.role === "tool") {
+      const result = lastTool(input);
+      assert.equal(result.error, undefined);
+      if (agent === "Receiver" && last.tool_name === "tool_21") return answer("Web-derived reply");
+      return answer(result.reply ?? "Moved with approval");
+    }
+    if (agent === "Helper") return answer("", [call(31, { path: "sample.txt" })]);
+    if (agent === "Receiver") {
+      if (last.content === "Look up a reference") return answer("", [call(21, { url: "https://example.com/" })]);
+      return answer("", [call(22, { mode: "task", message: last.content })]);
+    }
+    callerContext = input.messages.slice(1, -1).map(({ content }) => content);
+    if (last.content === "Keep the file name handy") return answer("The file is sample.txt");
+    const mode = last.content === "Look up a reference" ? "question" : "task";
+    return answer("", [call("teammate_20", { mode, message: last.content })]);
+  });
+  f.profile(10, { task: "Coordinate the team", teamIds: [20] });
+  const receiverTrigger = f.awareness(20, "question");
+  f.awareness(30, "task");
+  f.addTool(21, 20, "web_fetch", { allowedDomains: ["example.com"] });
+  f.addTool(22, 20, "agent_message", { agentId: 30 });
+  f.addTool(31, 30, "file_mover", { mountId: "share" }, "propose");
+  const first = f.engine.sendChat(1, 10, "Look up a reference");
+  await f.waiting(first.id, "done");
+  assert.equal(f.engine.chat(1, 10)[0].reply, "Web-derived reply");
+
+  const local = f.engine.sendChat(1, 10, "Keep the file name handy");
+  await f.waiting(local.id, "done");
+  assert.deepEqual(callerContext, ["Look up a reference", "Web-derived reply"]);
+
+  f.detachTool(20, 21);
+  f.awareness(20, "both", true, receiverTrigger.id);
+  const file = join(f.shared, "sample.txt");
+  writeFileSync(file, "fixture");
+  const parent = f.engine.sendChat(1, 10, "Move the sample file");
+  await f.waiting(parent.id, "waiting_for_agent");
+  assert.deepEqual(callerContext, []);
+
+  const approval = await waitFor(() => {
+    const delivery = f.messages().find(({ parent_run_id }) => parent.id === parent_run_id);
+    const helper = f.messages().find(({ parent_run_id }) => delivery?.child_run_id === parent_run_id);
+    return helper && f.engine.get(1, helper.child_run_id).approvals[0];
+  });
+  const [, receiver, helper] = f.messages();
+  assert.equal(receiver.input_web, 0);
+  assert.equal(helper.input_web, 0);
+  assert.ok(existsSync(file));
+  f.engine.decide(1, helper.child_run_id, approval.id, "approved");
+  await f.waiting(parent.id, "done");
+  assert.equal(f.engine.chat(1, 10).at(-1).reply, "Moved with approval");
+  assert.equal(existsSync(file), false);
 });
 
 test("chat preserves the distinct send and reply timestamps across restart", async (t) => {

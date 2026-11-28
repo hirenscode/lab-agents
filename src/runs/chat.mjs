@@ -54,15 +54,17 @@ export function createAgentChat(database) {
       return last && !terminal.has(last.state);
     },
     insert(runId, owner, agent) { insert.run(runId, owner, agent); },
-    history(owner, agent, runId, acceptsWeb) {
+    history(owner, agent, runId, acceptsWeb = () => true) {
       if (!turn.get(runId)) return null;
-      return prior.all(owner, agent, runId).reverse().flatMap((row) => {
+      const history = prior.all(owner, agent, runId).reverse().flatMap((row) => {
         const { reply, webDerived } = answer(row);
-        return reply && (acceptsWeb || !webDerived) ? [{
+        return reply ? [{
           webDerived,
           messages: [{ role: "user", content: row.task.slice(0, 1200) }, { role: "assistant", content: reply.slice(0, 1600) }],
         }] : [];
       });
+      return history.some(({ webDerived }) => webDerived) && !acceptsWeb()
+        ? history.filter(({ webDerived }) => !webDerived) : history;
     },
     list(owner, agent) {
       return turns.all(owner, agent, 40).reverse().map((row) => {

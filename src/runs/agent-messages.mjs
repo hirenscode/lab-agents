@@ -1,7 +1,7 @@
 import { SafetyError } from "../errors.mjs";
 import { toolCapabilities } from "../tools/registry.mjs";
 
-const maxHops = 4;
+export const maxAgentMessageHops = 4;
 const maxMessages = 12;
 export const agentMessageError = "agent_message_denied";
 
@@ -101,7 +101,7 @@ export function createAgentMessages(database) {
     `);
     let current = parentId;
     for (let hops = 0; current; hops++) {
-      if (hops >= maxHops) deny("This run has reached its agent message depth limit");
+      if (hops >= maxAgentMessageHops) deny("This run has reached its agent message depth limit");
       const member = ancestor.get(current, sender.owner_id);
       if (!member || member.agent_id === recipient.id) deny("An agent message cannot revisit an agent in its current chain");
       current = member.parent_run_id;

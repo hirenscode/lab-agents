@@ -10,7 +10,7 @@ export const logFilters = {
 
 const statuses = new Set([...activeStates, ...completedStates]);
 const toolEvents = new Set(["tool_call", "progress", "weather_data", "web_search_data", "awaiting_approval", "reminder_scheduled",
-  "agent_message", "agent_received", "agent_reply", "waiting_for_agent"]);
+  "agent_message", "agent_received", "agent_reply", "agent_message_denied", "waiting_for_agent"]);
 const maxRows = 350;
 const maxResponseLength = 16_000;
 

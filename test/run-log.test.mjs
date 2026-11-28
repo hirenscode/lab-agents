@@ -35,6 +35,13 @@ test("log filters separate statuses, tools, progress, and multi-turn model outpu
   assert.deepEqual(filterLog(rows, "output").map(({ payload }) => payload.text ?? payload.result), ["Checking.", "Clear skies."]);
 });
 
+test("the key and tool filters display why an agent handoff was declined", () => {
+  const denied = event(1, "agent_message_denied", { tool: "Contact Receiver", error: "The receiving agent is unavailable" });
+  assert.deepEqual(filterLog([denied], "key"), [denied]);
+  assert.deepEqual(filterLog([denied], "tools"), [denied]);
+  assert.deepEqual(filterLog([denied], "status"), []);
+});
+
 test("final answers remain available when a run has only a completion result or a legacy summary", () => {
   const finalOnly = [event(1, "done", { result: "Final answer" })];
   assert.equal(filterLog(finalOnly, "output")[0].payload.result, "Final answer");

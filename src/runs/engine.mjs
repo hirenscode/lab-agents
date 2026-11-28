@@ -5,7 +5,7 @@ import { moveToQuarantine, restoreFromQuarantine } from "../safety/quarantine.mj
 import { assertToolMix, toolCapabilities } from "../tools/registry.mjs";
 import { createAgentChat } from "./chat.mjs";
 import { energySettings, trimMessages } from "./energy.mjs";
-import { agentMessageError, createAgentMessages, messageTools, receivingAgent } from "./agent-messages.mjs";
+import { agentMessageError, createAgentMessages, maxAgentMessageHops, messageTools, receivingAgent } from "./agent-messages.mjs";
 import { createReminders, reminderTool } from "../triggers/reminders.mjs";
 
 const runnable = new Set(["queued", "waiting_for_brain"]);
@@ -72,6 +72,32 @@ export function createRunEngine(database, {
       }];
     });
   }
+  function canChangeFiles(agent) {
+    const seen = new Set([agent.id]);
+    let level = [agent];
+    for (let hops = 0; level.length; hops++) {
+      if (level.some(({ tools }) => toolCapabilities(tools).files)) return true;
+      if (hops === maxAgentMessageHops) break;
+      const next = [];
+      for (const sender of level) {
+        const targets = [
+          ...(sender.config.teamIds ?? []),
+          ...sender.tools.filter(({ type }) => type === "agent_message").map(({ scope }) => scope.agentId),
+        ];
+        for (const id of targets) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const target = teammate.get(id, agent.owner_id);
+          if (target?.mode === "task" || target?.mode === "both") {
+            next.push(agentWithTools(database, agent.owner_id, id));
+          }
+        }
+      }
+      level = next;
+    }
+    return false;
+  }
+
   let closing = false;
   const read = (id) => database.prepare("SELECT * FROM runs WHERE id=?").get(id);
   const time = () => now().toISOString();
@@ -238,6 +264,7 @@ export function createRunEngine(database, {
           return true;
         } catch (error) {
           if (!(error instanceof SafetyError) || error.code !== agentMessageError) throw error;
+          event(runId, "agent_message_denied", { tool: config.name, error: error.message });
           result = { error: error.message };
         }
       }
@@ -293,7 +320,7 @@ export function createRunEngine(database, {
       }
       return definition;
     });
-    const history = chat.history(row.owner_id, row.agent_id, runId, !toolCapabilities(agent.tools).files);
+    const history = chat.history(row.owner_id, row.agent_id, runId, () => !canChangeFiles(agent));
     const stored = personality?.restore?.(row) ?? JSON.parse(row.resume_json);
     agent.canRemind = incoming?.mode !== "question";
     agent.canRemember = incoming?.mode !== "question" && !!personality?.propose

@@ -4,7 +4,7 @@ import { SafetyError } from "../errors.mjs";
 const terminal = new Set(["done", "failed", "killed"]);
 const states = new Set([...terminal, "queued", "running", "waiting_for_brain", "waiting_for_agent", "awaiting_approval"]);
 const eventKinds = new Set([...states, "delta", "tool_call", "progress", "agent_message", "agent_received", "agent_reply",
-  "weather_data", "web_search_data", "reminder_scheduled"]);
+  "agent_message_denied", "weather_data", "web_search_data", "reminder_scheduled"]);
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const timestamp = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
 const id = (value) => Number.isSafeInteger(value) && value > 0;

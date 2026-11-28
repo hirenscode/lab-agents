@@ -7,7 +7,7 @@ import { appendLogEvent, filterLog, logFilters } from "./run-log.mjs";
 const logLabels = {
   delta: "Response", weather_data: "Weather source", web_search_data: "Search source", agent_message: "Message sent",
   reminder_scheduled: "Follow-up scheduled",
-  agent_received: "Message received", agent_reply: "Agent reply",
+  agent_received: "Message received", agent_reply: "Agent reply", agent_message_denied: "Delegation blocked",
 };
 
 function eventText(event, archiveSourceId) {
@@ -29,6 +29,7 @@ function eventText(event, archiveSourceId) {
     </>;
   }
   if (event.kind === "tool_call") return payload.tool;
+  if (event.kind === "agent_message_denied") return [payload.tool, payload.error].filter(Boolean).join(" · ");
   if (event.kind === "progress") return [payload.phase, `${payload.scanned ?? 0} scanned`,
     payload.hashed !== undefined && `${payload.hashed} hashed`].filter(Boolean).join(" · ");
   if (payload.error) return payload.error;

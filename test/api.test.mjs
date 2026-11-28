@@ -118,7 +118,7 @@ test("agent archives round-trip all files, saved revisions, terminal logs and ch
   assert.equal((await target("GET", `/api/runs/${turn.id}/events`)).json()[0].payload.result, turn.reply);
   assert.deepEqual((await target("GET", `/api/agents/${copy.id}/export`)).json(), archive);
   const next = (await target("POST", `/api/agents/${copy.id}/chat`, { message: "New question" })).json();
-  assert.deepEqual(chat.history(copy.owner_id, copy.id, next.id, true), []);
+  assert.deepEqual(chat.history(copy.owner_id, copy.id, next.id), []);
   const reversions = (await target("GET", `/api/agents/${copy.id}/files/soul/versions`)).json();
   assert.ok(reversions.some(({ revision }) => revision === earlierSoul.revision));
 });
