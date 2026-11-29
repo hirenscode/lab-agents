@@ -1,18 +1,18 @@
-import React from "react";
-import { Button as HexButton } from "./hexagon/components/Button/Button.jsx";
-import { Card as HexCard } from "./hexagon/components/Card/Card.jsx";
-import { Badge } from "./hexagon/components/Badge/Badge.jsx";
+import React, { Children, cloneElement, isValidElement, useId, useRef } from "react";
+import {
+  Accordion, AccordionPanel, Alert, Badge, Button as HexButton, Card as HexCard,
+  Dropdown, DropdownItem, EmptyState, FormField, Icon, Modal, NavItem, Spinner, useDesignTokens,
+} from "@hirenscode/hexagon-ui";
 import { runLabels } from "./model.mjs";
 
-const buttonVariants = { primary: "primary", secondary: "neutral", danger: "danger", plain: "quiet" };
+const buttonVariants = { primary: "filled", secondary: "outline", danger: "filled", plain: "text" };
 
-export function Button({ children, variant = "secondary", type = "button", className = "", ...props }) {
-  return <HexButton {...props} type={type} variant={buttonVariants[variant]} size="small"
-    className={`button ${className}`}>{children}</HexButton>;
+export function Button({ variant = "secondary", size = "small", ...props }) {
+  return <HexButton variant={buttonVariants[variant]} color={variant === "danger" ? "error" : "primary"} size={size} {...props} />;
 }
 
-export function Card({ children, className = "", ...props }) {
-  return <HexCard elevation="none" padding="none" {...props} className={`card ${className}`}>{children}</HexCard>;
+export function Card({ elevation = "none", padding = "none", ...props }) {
+  return <HexCard elevation={elevation === "dialog" ? "hard" : elevation} padding={padding} {...props} />;
 }
 
 const tones = {
@@ -22,14 +22,21 @@ const tones = {
 };
 
 export function Status({ state, children }) {
-  return <Badge size="medium" variant="subtle" color={tones[state] ?? "neutral"} className="status">
-    <span className="status-dot" aria-hidden="true" />{children ?? runLabels[state] ?? state}
+  return <Badge size="medium" variant="subtle" color={tones[state] ?? "carbonGray"} className="status">
+    {children ?? runLabels[state] ?? state}
   </Badge>;
+}
+
+// Inline navigation uses Hexagon's link with prose sizing, including native download and target attributes.
+export function Link({ children, style, ...props }) {
+  return <NavItem {...props} style={{ display: "inline", padding: 0, color: "var(--accent-text)",
+    fontFamily: "inherit", fontWeight: "inherit", fontSize: "inherit", whiteSpace: "normal", ...style }}
+    onKeyDown={undefined}>{children}</NavItem>;
 }
 
 export function Heading({ title, description, action, back }) {
   return <header className="heading">
-    <div>{back && <a className="back" href={back.href}>‹ {back.label}</a>}
+    <div>{back && <Link className="back" style={{ display: "inline-block" }} href={back.href}>‹ {back.label}</Link>}
       <h1 tabIndex="-1">{title}</h1>{description && <p>{description}</p>}
     </div>
     {action && <div className="heading-actions">{action}</div>}
@@ -37,14 +44,72 @@ export function Heading({ title, description, action, back }) {
 }
 
 export function Field({ label, hint, children }) {
-  return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+  const id = useId();
+  const hintId = hint ? id + "-hint" : undefined;
+  return <FormField className="field" label={label} htmlFor={id}
+    helperText={hint ? <span id={hintId}>{hint}</span> : undefined}>
+    {Children.map(children, (child) => isValidElement(child) && child.type !== "datalist"
+      ? cloneElement(child, { id, "aria-describedby": hintId }) : child)}
+  </FormField>;
+}
+
+// Dropdown composes focusable Hexagon buttons for choices and keeps the selected value in React state.
+export function Choice({ value, options, onChange, placeholder = "Select an option", id, disabled, ...props }) {
+  const { theme } = useDesignTokens();
+  const selected = options.find((option) => option.value === value);
+  const trigger = useRef(null);
+  return <Dropdown theme={theme} disabled={disabled || !options.length} className="choice"
+    trigger={<HexButton ref={trigger} id={id} size="medium" variant="outline" fullWidth disabled={disabled || !options.length}
+      aria-haspopup="true" className="choice-trigger" {...props}>
+      {selected?.label ?? placeholder}<Icon name="chevronDown" size={16} aria-hidden="true" />
+    </HexButton>}>
+    {options.map(({ value: optionValue, label }) => <DropdownItem key={optionValue} type="button"
+      aria-pressed={optionValue === value} onClick={() => { onChange(optionValue); trigger.current?.focus(); }}>{label}</DropdownItem>)}
+  </Dropdown>;
+}
+
+export function Details({ title, children, className = "" }) {
+  const { theme } = useDesignTokens();
+  const id = useId();
+  return <Accordion theme={theme} className={className}>
+    <AccordionPanel id={id} title={title}>{children}</AccordionPanel>
+  </Accordion>;
+}
+
+export function Notice({ children }) {
+  const { theme } = useDesignTokens();
+  return <Alert theme={theme} type="info" message={children} className="notice" />;
 }
 
 export function ErrorText({ message }) {
-  return message ? <div className="error" role="alert">{message}</div> : null;
+  const { theme } = useDesignTokens();
+  return message ? <Alert theme={theme} type="error" message={message} role="alert" className="error" /> : null;
 }
 
 export function Empty({ title, children, action }) {
-  return <div className="empty"><div className="empty-mark" aria-hidden="true"><i /><i /><i /></div>
-    <h2>{title}</h2>{children && <p>{children}</p>}{action}</div>;
+  return <EmptyState title={title} description={children} action={action} />;
+}
+
+export function Loading({ children }) {
+  return <div className="loading" role="status"><Spinner size="small" />{children}</div>;
+}
+
+export function ConfirmDialog({ title, children, confirmation, onConfirm, onClose }) {
+  const { theme } = useDesignTokens();
+  return <Modal isOpen theme={theme} size="small" title={title} role="dialog" aria-modal="true"
+    aria-label={title} showCloseButton={false} closeOnOverlayClick={false} onClose={onClose}
+    onKeyDown={(event) => {
+      if (event.key !== "Tab") return;
+      const [first, last] = event.currentTarget.querySelectorAll("button");
+      if ((event.shiftKey && event.target === first) || (!event.shiftKey && event.target === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    }}
+    footer={<div className="actions end">
+      <Button autoFocus onClick={onClose}>Cancel</Button>
+      <Button variant="danger" onClick={onConfirm}>{confirmation}</Button>
+    </div>}>
+    {children}
+  </Modal>;
 }

@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { buildServer } from "../src/server.mjs";
 import { loadConfig } from "../src/config.mjs";
-import { designTokens } from "../ui/src/hexagon/tokens/designTokens.js";
-import { themeVariables } from "../ui/src/hexagon/tokens/themeVariables.js";
+import { consoleTokens as designTokens, themeVariables } from "../ui/src/theme.mjs";
 import { chatAgent, latestRun, makeTrigger, triggerLabel } from "../ui/src/model.mjs";
 
 test("the console serves its HTML and hashed bundles with local-only page policy", async (t) => {
@@ -56,6 +55,17 @@ test("Hexagon typography and color tokens supply the app stylesheet in each them
     assert.equal(variables["--focus-ring"], designTokens.colors[theme].focusRing);
   }
   assert.match(designTokens.typography.fonts.body, /Geist Sans/);
+});
+
+test("console views use the installed Hexagon controls", () => {
+  const source = new URL("../ui/src/", import.meta.url);
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.ok(manifest.devDependencies["@hirenscode/hexagon-ui"]);
+  assert.throws(() => readdirSync(new URL("hexagon/", source)), { code: "ENOENT" });
+  for (const file of readdirSync(source).filter((name) => name.endsWith(".jsx"))) {
+    const view = readFileSync(new URL(file, source), "utf8");
+    assert.doesNotMatch(view, /<(?:a|button|details|input|progress|select|table|textarea)\b/, file);
+  }
 });
 
 test("console uses the active run and converts user form values into trigger API shapes", () => {

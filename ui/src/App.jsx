@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Checkbox, ConfigProvider, HexagonLogo, Icon, Input, Navbar, NavActions, NavBrand, NavGroup, NavItem, useDesignTokens } from "@hirenscode/hexagon-ui";
 import { createRoot } from "react-dom/client";
 import { createApi } from "./api.mjs";
 import { ApprovalInbox } from "./Approvals.jsx";
@@ -6,13 +7,14 @@ import { AgentChat } from "./Chat.jsx";
 import { AgentHierarchy } from "./Hierarchy.jsx";
 import { AgentEditor, AgentHistory, AgentTaskQueue, Agents, DuplicateFinderPreset } from "./Agents.jsx";
 import { ImportAgent } from "./AgentTransfer.jsx";
-import { Button, Card, ErrorText, Field, Heading, Status } from "./common.jsx";
-import { ConfigProvider } from "./hexagon/utils/ConfigProvider.jsx";
+import { Button, Card, Choice, ErrorText, Field, Heading, Link, Status, Loading } from "./common.jsx";
+import { themeOverrides, themeVariables } from "./theme.mjs";
 import { chatAgent } from "./model.mjs";
 import { RunView } from "./Run.jsx";
 import { AgentFiles, Brains } from "./Settings.jsx";
 import { SkillEditor, SkillsLibrary } from "./Skills.jsx";
 import { ToolLibrary } from "./Tools.jsx";
+import "./fonts/fonts.css";
 import "./styles.css";
 
 const anonymous = createApi();
@@ -23,13 +25,27 @@ const initialTheme = () => {
   return saved === "light" || saved === "dark" ? saved : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 };
 
-function Logo() {
-  return <a className="brand" href="#chat"><span className="brand-mark" aria-hidden="true"><span /></span>Agent Console</a>;
+function ApplyTheme() {
+  const { designTokens, theme } = useDesignTokens();
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.colorScheme = theme;
+    for (const [name, value] of Object.entries(themeVariables(designTokens, theme))) root.style.setProperty(name, value);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", designTokens.colors[theme].base);
+  }, [designTokens, theme]);
+  return null;
+}
+
+function ConsoleBrand() {
+  const { theme } = useDesignTokens();
+  return <NavBrand href="#chat" logo={<HexagonLogo size={28} theme={theme} animated={false} aria-hidden="true" />} text="Agent Console" />;
 }
 
 function ThemeButton({ theme, switchTheme }) {
-  return <Button variant="plain" onClick={switchTheme} aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}>
-    <span aria-hidden="true" className="theme-icon">{theme === "light" ? "☾" : "☀"}</span></Button>;
+  const light = theme === "light";
+  return <Button variant="plain" onClick={switchTheme} aria-label={light ? "Switch to dark theme" : "Switch to light theme"}>
+    <Icon name={light ? "moon" : "sun"} size={18} aria-hidden="true" />
+  </Button>;
 }
 
 function Login({ onLogin, theme, switchTheme }) {
@@ -53,20 +69,22 @@ function Login({ onLogin, theme, switchTheme }) {
     } finally { setBusy(false); }
   }
   return <>
-    <header className="top-bar"><div className="top-inner"><Logo /><ThemeButton theme={theme} switchTheme={switchTheme} /></div></header>
+    <header><Navbar className="console-navbar">
+      <ConsoleBrand /><ThemeButton theme={theme} switchTheme={switchTheme} />
+    </Navbar></header>
     <main className="signin-wrap">
       <Card className="signin" elevation="dialog">
-        <div className="login-mark" aria-hidden="true"><span className="brand-mark"><span /></span></div>
+        <HexagonLogo size={42} theme={theme} animated={false} aria-hidden="true" />
         <h1>Sign in to Lab Agents</h1><p>Use your NAS account to manage your agents.</p>
         <ErrorText message={error} />
         <form className="stack" onSubmit={signIn}>
-          <Field label="Sign-in method"><select value={provider} onChange={(e) => { setProvider(e.target.value); setOtp(false); setError(""); }}>
-            <option value="dsm">Synology DSM</option><option value="local">Local administrator</option></select></Field>
-          <Field label="Username"><input name="username" autoComplete="username" required maxLength={128} /></Field>
-          <Field label="Password"><input name="password" type="password" autoComplete="current-password" required /></Field>
-          {provider === "dsm" && <><label className="checkbox"><input type="checkbox" checked={otp} onChange={(e) => setOtp(e.target.checked)} />
-            Use a verification code</label>{otp && <Field label="Verification code">
-              <input name="otp" autoComplete="one-time-code" inputMode="numeric" required /></Field>}</>}
+          <Field label="Sign-in method"><Choice value={provider}
+            options={[{ value: "dsm", label: "Synology DSM" }, { value: "local", label: "Local administrator" }]}
+            onChange={(value) => { setProvider(value); setOtp(false); setError(""); }} /></Field>
+          <Field label="Username"><Input name="username" autoComplete="username" required maxLength={128} /></Field>
+          <Field label="Password"><Input name="password" type="password" autoComplete="current-password" required /></Field>
+          {provider === "dsm" && <><Checkbox label="Use a verification code" checked={otp} onChange={(e) => setOtp(e.target.checked)} />{otp && <Field label="Verification code">
+              <Input name="otp" autoComplete="one-time-code" inputMode="numeric" required /></Field>}</>}
           <Button type="submit" variant="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
         </form>
       </Card>
@@ -147,7 +165,7 @@ function Console({ session, onLogout, theme, switchTheme }) {
       view = <AgentChat key={selected?.id ?? "picker"} agent={selected} {...common} inbox={inbox} refreshApprovals={refreshApprovals} />;
     }
     else if (section === "approvals") view = inbox ? <ApprovalInbox inbox={inbox} api={api} refresh={refreshApprovals} />
-      : <p role="status">Loading approvals…</p>;
+      : <Loading>Loading approvals…</Loading>;
     else if (section === "skills" && selection === "new") view = <SkillEditor key="new" {...common} />;
     else if (section === "skills" && /^\d+$/.test(selection ?? "")) view = <SkillEditor key={selection} id={selection} {...common} />;
     else if (section === "skills" && !selection) view = <SkillsLibrary {...common} />;
@@ -166,22 +184,22 @@ function Console({ session, onLogout, theme, switchTheme }) {
     else view = <Heading title="Page unavailable" back={{ href: "#agents", label: "Agents" }} />;
   }
   return <>
-    <a className="skip" href="#main" onClick={(event) => { event.preventDefault(); document.getElementById("main").focus(); }}>Skip to content</a>
-    <header className="top-bar"><div className="top-inner">
-      <Logo />
-      <nav className="main-nav" aria-label="Main navigation">
+    <Link className="skip" href="#main" onClick={(event) => { event.preventDefault(); document.getElementById("main").focus(); }}>Skip to content</Link>
+    <header><Navbar className="console-navbar">
+      <ConsoleBrand />
+      <NavGroup className="main-nav">
         {[["chat", "Chat"], ["approvals", inbox?.pending.length ? `Inbox (${inbox.pending.length})` : "Inbox"], ["agents", "Agents"], ["tools", "Tools"], ["skills", "Skills"], ["brains", "Brains"]].map(([key, label]) =>
-          <a key={key} href={"#" + key} aria-current={mainMenu === key ? "page" : undefined}>{label}</a>)}
-      </nav>
-      <div className="top-right">
+          <NavItem key={key} href={"#" + key} active={mainMenu === key}>{label}</NavItem>)}
+      </NavGroup>
+      <NavActions className="top-right">
         <Status state={primary ? "online" : "idle"}>{primary ? `Brain online · ${primary.name}` : "Brain unavailable"}</Status>
         <span className="username" title={session.user.username}>{session.user.username}</span>
         <ThemeButton theme={theme} switchTheme={switchTheme} />
         <Button variant="plain" onClick={() => act(async () => { await api("/logout", { method: "POST" }); onLogout(); })}>Sign out</Button>
-      </div>
-    </div></header>
+      </NavActions>
+    </Navbar></header>
     <main className="shell" id="main" tabIndex="-1">
-      <ErrorText message={error} />{view ?? (!error && <p role="status">Loading console…</p>)}
+      <ErrorText message={error} />{view ?? (!error && <Loading>Loading console…</Loading>)}
     </main>
   </>;
 }
@@ -205,9 +223,10 @@ function App() {
   }, []);
   const logout = useCallback(() => setSession(null), []);
   const switchTheme = () => setTheme((theme) => theme === "dark" ? "light" : "dark");
-  return <ConfigProvider theme={theme}>
+  return <ConfigProvider theme={theme} customConfig={themeOverrides}>
+    <ApplyTheme />
     {error && <ErrorText message={error} />}
-    {session === undefined ? <main className="shell"><p role="status">Loading Lab Agents…</p></main> : session ?
+    {session === undefined ? <main className="shell"><Loading>Loading Lab Agents…</Loading></main> : session ?
       <Console session={session} onLogout={logout} theme={theme} switchTheme={switchTheme} /> :
       <Login onLogin={setSession} theme={theme} switchTheme={switchTheme} />}
   </ConfigProvider>;

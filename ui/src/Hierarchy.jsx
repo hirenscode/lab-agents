@@ -1,11 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Card, Empty, ErrorText, Heading, Status } from "./common.jsx";
+import { Button, Card, Details, Empty, ErrorText, Heading, Status, Loading, Link } from "./common.jsx";
 import { configuredGraph, connectionPath, hierarchy, observedGraph } from "./hierarchy.mjs";
 import { formatDate } from "./model.mjs";
 
 function AgentLabel({ agent }) {
   return <div>
-    <strong>{agent.active ? <a href={`#agents/${agent.id}/edit`}>{agent.name}</a> : agent.name}</strong>
+    <strong>{agent.active ? <Link href={`#agents/${agent.id}/edit`}>{agent.name}</Link> : agent.name}</strong>
     {agent.description && <small className="hierarchy-description">{agent.description}</small>}
   </div>;
 }
@@ -38,19 +38,18 @@ function LinkLines({ paths }) {
 }
 
 function Connections({ group, agents }) {
-  return <details className="hierarchy-connections">
-    <summary>Connection details</summary>
+  return <Details title="Connection details" className="hierarchy-connections">
     <ul>
       {group.connections.flatMap(({ directions }) => directions.map((route) => <li key={`${route.from}:${route.to}`}>
         <strong>{agents.get(route.from).name} → {agents.get(route.to).name}</strong>
         {" · "}
-        {route.sources ? [...route.sources].join(" · ") : <a href={`#runs/${route.senderRunId}`}>
+        {route.sources ? [...route.sources].join(" · ") : <Link href={`#runs/${route.senderRunId}`}>
           {route.count === 1 ? "1 message" : `${route.count} messages`} · Latest run
-        </a>}
+        </Link>}
         {!route.enabled && <span className="muted"> · Agent Aware off</span>}
       </li>))}
     </ul>
-  </details>;
+  </Details>;
 }
 
 function DiagramGroup({ group, agents }) {
@@ -98,10 +97,10 @@ function DiagramGroup({ group, agents }) {
         {levels.map((row, index) => <div className={`hierarchy-row${index === 0 ? " hierarchy-roots" : ""}`} key={row[0]}>
           {row.map((id) => {
             const agent = agents.get(id);
-            return <div className="hierarchy-node" key={id}>
+            return <Card className="hierarchy-node" key={id}>
               <AgentLabel agent={agent} />
               {!agent.active && <small>Archived</small>}
-            </div>;
+            </Card>;
           })}
         </div>)}
       </div>
@@ -140,8 +139,8 @@ function MessageList({ recent }) {
         </div>
         <div className="actions">
           <Status state={message.state} />
-          <a href={`#runs/${message.senderRunId}`}>Sender run</a>
-          <a href={`#runs/${message.receiverRunId}`}>Receiver run</a>
+          <Link href={`#runs/${message.senderRunId}`}>Sender run</Link>
+          <Link href={`#runs/${message.receiverRunId}`}>Receiver run</Link>
         </div>
       </li>)}
     </ul>
@@ -181,13 +180,13 @@ export function AgentHierarchy({ api, data }) {
     <div className="stack">
       <div className="toolbar">
         <div className="segmented" role="group" aria-label="Diagram view">
-          <button type="button" aria-pressed={!showMessages} onClick={() => setShowMessages(false)}>Configured routes</button>
-          <button type="button" aria-pressed={showMessages} onClick={() => setShowMessages(true)}>Recent messages</button>
+          <Button variant={!showMessages ? "primary" : "plain"} aria-pressed={!showMessages} onClick={() => setShowMessages(false)}>Configured routes</Button>
+          <Button variant={showMessages ? "primary" : "plain"} aria-pressed={showMessages} onClick={() => setShowMessages(true)}>Recent messages</Button>
         </div>
       </div>
       {showMessages ? <>
         <ErrorText message={error} />
-        {!recent && !error && <p role="status">Loading messages…</p>}
+        {!recent && !error && <Loading>Loading messages…</Loading>}
         {recent?.length === 0 && <Card><Empty title="No messages yet">Agent-to-agent messages will appear here after a run contacts another agent.</Empty></Card>}
         {recent?.length > 0 && <>
           <p className="muted">Showing up to the 40 latest agent-to-agent messages.</p>

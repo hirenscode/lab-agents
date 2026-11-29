@@ -2,11 +2,13 @@
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
+COPY vendor/*.tgz ./vendor/
 RUN npm ci --omit=dev
 
 FROM node:22-alpine AS ui-build
 WORKDIR /app
 COPY package.json package-lock.json vite.config.mjs ./
+COPY vendor/*.tgz ./vendor/
 RUN npm ci --include=dev
 COPY ui ./ui
 COPY src/agent-archive-format.mjs ./src/agent-archive-format.mjs

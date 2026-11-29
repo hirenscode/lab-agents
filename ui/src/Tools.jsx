@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { Button, Card, Empty, ErrorText, Field, Heading, Status } from "./common.jsx";
+import { Icon, Input, TextArea } from "@hirenscode/hexagon-ui";
+import { Button, Card, Choice, Empty, ErrorText, Field, Heading, Status, Notice } from "./common.jsx";
 import { agentAwareTrigger, typeInfo } from "./model.mjs";
 
 function typeLabel(id) {
@@ -46,11 +47,11 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
     {setup ? <ToolSetup key={setup.tool?.id ?? setup.type.id} {...setup} mounts={data.mounts} recipients={recipients} busy={busy}
       onSubmit={(name, scope) => save(setup.type, name, scope, setup.tool)} onCancel={() => { setError(""); setSetup(null); }} /> : <>
       <div className="toolbar">
-        <label className="search"><span className="visually-hidden">Search tools</span>
-          <span aria-hidden="true">⌕</span><input type="search" placeholder="Search tools" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+        <div className="tool-search"><Input type="search" aria-label="Search tools" placeholder="Search tools" value={query}
+          leftIcon={<Icon name="search" size={16} aria-hidden="true" />} onChange={(e) => setQuery(e.target.value)} /></div>
         <div className="segmented" aria-label="Tool category">
-          {["All", "Files", "Web", "System"].map((group) => <button key={group} type="button" aria-pressed={category === group}
-            onClick={() => setCategory(group)}>{group}</button>)}
+          {["All", "Files", "Web", "System"].map((group) => <Button key={group} variant={category === group ? "primary" : "plain"} aria-pressed={category === group}
+            onClick={() => setCategory(group)}>{group}</Button>)}
         </div>
       </div>
       <h2 className="section-label">Tool types</h2>
@@ -59,7 +60,7 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
         const config = Object.keys(type.scopeSchema.properties).length > 0;
         const attached = !config && data.tools.some((tool) => tool.type === type.id && selection.includes(tool.id));
         return <Card key={type.id} className="tool-card">
-          <div className="card-top"><span className="tool-icon" aria-hidden="true">{group === "Files" ? "▤" : group === "Web" ? "◎" : "◈"}</span>
+          <div className="card-top"><Icon name={group === "Files" ? "folder" : group === "Web" ? "wifi" : "settings"} size={19} aria-hidden="true" />
             <Status state={type.permission === "propose" ? "awaiting_approval" : "idle"}>
               {type.id === "agent_message" ? "Agent communication" : type.permission === "propose" ? "Needs approval" : "Read only"}
             </Status></div>
@@ -89,46 +90,44 @@ function ToolSetup({ type, tool, mounts, recipients, busy, onSubmit, onCancel })
   const [scope, setScope] = useState(tool?.scope ?? {});
   const properties = type.scopeSchema.properties;
   const choices = mounts.filter((mount) => type.permission !== "propose" || mount.mode === "write");
+  const validScope = (!properties.mountId || choices.some(({ id }) => id === scope.mountId))
+    && (!properties.agentId || recipients.some(({ id }) => id === scope.agentId));
   const { allowedDomains: _domains, ...initialScope } = scope;
   function submit(event) {
     event.preventDefault();
+    if (!validScope) return;
     const data = new FormData(event.currentTarget);
     const updated = { ...initialScope };
-    if (properties.mountId) {
-      updated.mountId = data.get("mountId");
-      updated.folder = data.get("folder");
-    }
-    if (properties.agentId) updated.agentId = Number(data.get("agentId"));
+    if (properties.mountId) updated.folder = data.get("folder");
     if (properties.allowedDomains) updated.allowedDomains = data.get("domains").split(/[\n,]+/).map((item) => item.trim()).filter(Boolean);
     onSubmit(name, updated);
   }
   return <Card className="panel narrow">
     <form className="stack" onSubmit={submit}>
-      <Field label="Setup name"><input value={name} required maxLength={80} onChange={(e) => setName(e.target.value)} /></Field>
+      <Field label="Setup name"><Input value={name} required maxLength={80} onChange={(e) => setName(e.target.value)} /></Field>
       {properties.mountId && <>
         <div className="form-grid">
-          <Field label="Share"><select name="mountId" required defaultValue={scope.mountId ?? ""} onChange={(e) => setScope({ ...scope, mountId: e.target.value })}>
-            <option value="">Select a mounted share</option>
-            {choices.map(({ id, mode }) => <option key={id} value={id}>{id} · {mode}</option>)}</select></Field>
+          <Field label="Share"><Choice value={scope.mountId} placeholder="Select a mounted share"
+            onChange={(mountId) => setScope({ ...scope, mountId })}
+            options={choices.map(({ id, mode }) => ({ value: id, label: `${id} · ${mode}` }))} /></Field>
           <Field label="Folder within share" hint={type.id === "file_writer"
             ? "Enter an existing folder, or leave blank to use the share root."
             : "Leave blank to use the share root."}>
-            <input name="folder" defaultValue={scope.folder ?? ""} placeholder={type.id === "file_writer" ? "reports/daily" : "family/photos"} />
+            <Input name="folder" defaultValue={scope.folder ?? ""} placeholder={type.id === "file_writer" ? "reports/daily" : "family/photos"} />
           </Field>
         </div>
-        {!choices.length && <p className="notice">A suitable mounted share is required. Configure tool mounts in Docker before using this tool.</p>}
+        {!choices.length && <Notice>A suitable mounted share is required. Configure tool mounts in Docker before using this tool.</Notice>}
       </>}
       {properties.agentId && <>
-        <Field label="Receiving agent"><select name="agentId" required defaultValue={scope.agentId ?? ""}>
-          <option value="">Select an Agent Aware agent</option>
-          {recipients.map(({ id, name: label }) => <option key={id} value={id}>{label}</option>)}
-        </select></Field>
-        {!recipients.length && <p className="notice">Enable Agent Aware on the receiving agent first.</p>}
+        <Field label="Receiving agent"><Choice value={scope.agentId} placeholder="Select an Agent Aware agent"
+          onChange={(agentId) => setScope({ ...scope, agentId })}
+          options={recipients.map(({ id, name }) => ({ value: id, label: name }))} /></Field>
+        {!recipients.length && <Notice>Enable Agent Aware on the receiving agent first.</Notice>}
       </>}
       {properties.allowedDomains && <Field label="Allowed hostnames" hint="Enter one exact hostname per line.">
-        <textarea name="domains" rows="4" required defaultValue={scope.allowedDomains?.join("\n")} placeholder="example.com" />
+        <TextArea name="domains" rows="4" required defaultValue={scope.allowedDomains?.join("\n")} placeholder="example.com" />
       </Field>}
-      <div className="actions end"><Button onClick={onCancel}>Cancel</Button><Button type="submit" variant="primary" disabled={busy}>Save setup</Button></div>
+      <div className="actions end"><Button onClick={onCancel}>Cancel</Button><Button type="submit" variant="primary" disabled={busy || !validScope}>Save setup</Button></div>
     </form>
   </Card>;
 }

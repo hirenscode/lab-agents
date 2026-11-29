@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ProgressBar } from "@hirenscode/hexagon-ui";
 import { ApprovalCard } from "./Approvals.jsx";
-import { Button, Card, Empty, ErrorText, Heading, Status } from "./common.jsx";
+import { Button, Card, Choice, Empty, ErrorText, Heading, Status, Loading, Link } from "./common.jsx";
 import { activeStates, completedStates, formatDate, runLabels } from "./model.mjs";
 import { LogOutput, MarkdownAnswer } from "./log-output.mjs";
 import { appendLogEvent, filterLog, logFilters } from "./run-log.mjs";
@@ -15,17 +16,17 @@ const logLabels = {
 function eventText(event, archiveSourceId) {
   const payload = event.payload;
   if (event.kind === "weather_data") return <>
-    Weather by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>
-    {" · Location data by "}<a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
+    Weather by <Link href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</Link>
+    {" · Location data by "}<Link href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</Link>
   </>;
-  if (event.kind === "web_search_data") return <a href="https://search.brave.com/" target="_blank" rel="noreferrer">Brave Search</a>;
+  if (event.kind === "web_search_data") return <Link href="https://search.brave.com/" target="_blank" rel="noreferrer">Brave Search</Link>;
   if (event.kind === "reminder_scheduled" && typeof payload.runAt === "string" && Number.isFinite(Date.parse(payload.runAt))) {
     return [formatDate(payload.runAt), typeof payload.task === "string" && payload.task].filter(Boolean).join(" · ");
   }
   if (event.kind === "delta" || (event.kind === "done" && payload.result)) return <LogOutput event={event} />;
   if (["agent_message", "agent_received", "agent_reply", "waiting_for_agent"].includes(event.kind) && payload.runId) {
     return <>{archiveSourceId ? <>{payload.agentName} · Source run #{payload.runId}</>
-      : <a href={`#runs/${payload.runId}`}>{payload.agentName} · Run #{payload.runId}</a>}
+      : <Link href={`#runs/${payload.runId}`}>{payload.agentName} · Run #{payload.runId}</Link>}
       {payload.mode && ` · ${payload.mode === "task" ? "Delegated task" : "Question"}`}
       {payload.state && ` · ${runLabels[payload.state]}`}
     </>;
@@ -99,7 +100,7 @@ export function RunView({ id, api, data, refresh }) {
   }
 
   if (!run) return <><Heading title="Run" back={{ href: "#agents", label: "Agents" }} />
-    <ErrorText message={error} />{!error && <p role="status">Loading run…</p>}</>;
+    <ErrorText message={error} />{!error && <Loading>Loading run…</Loading>}</>;
   const steps = agent?.config.energy?.maxSteps ?? 12;
   const limit = agent?.config.energy?.maxSeconds ?? 300;
   const maxTokens = agent?.config.energy?.maxTokens ?? 16000;
@@ -124,11 +125,8 @@ export function RunView({ id, api, data, refresh }) {
             <h2>Live log</h2>
             <div className="log-controls">
               {frozen && <Status state="idle">Paused</Status>}
-              <label className="log-filter">Show
-                <select aria-label="Log filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
-                  {Object.entries(logFilters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-              </label>
+              <Choice aria-label="Log filter" value={filter} onChange={setFilter}
+                options={Object.entries(logFilters).map(([value, label]) => ({ value, label }))} />
             </div>
           </div>
           {shown.length ? <ol className="log-list" aria-label="Run events">
@@ -146,7 +144,7 @@ export function RunView({ id, api, data, refresh }) {
         {run.skills?.length > 0 && <Card className="panel">
           <h2>Skills</h2>
           <ul>{run.skills.map(({ id, name, revision }) => <li key={id}>
-            <a href={`#skills/${id}`}>{name}</a> <span className="muted">· v{revision}</span>
+            <Link href={`#skills/${id}`}>{name}</Link> <span className="muted">· v{revision}</span>
           </li>)}</ul>
         </Card>}
         <Card className="panel energy">
@@ -188,10 +186,10 @@ function Conversation({ run }) {
 }
 
 function ConversationAgent({ id, name, current }) {
-  return id === current ? <strong>{name}</strong> : <a href={`#runs/${id}`}>{name}</a>;
+  return id === current ? <strong>{name}</strong> : <Link href={`#runs/${id}`}>{name}</Link>;
 }
 
 function Meter({ title, value, max, unit = "" }) {
-  return <label className="meter"><span>{title}<b>{value}{unit} / {max}{unit}</b></span>
-    <progress max={max} value={Math.min(value, max)} /></label>;
+  return <div className="meter"><span>{title}<b>{value}{unit} / {max}{unit}</b></span>
+    <ProgressBar max={max} value={Math.min(value, max)} role="group" aria-label={title} /></div>;
 }

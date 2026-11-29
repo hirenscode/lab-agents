@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
+import { TextArea } from "@hirenscode/hexagon-ui";
 import { PendingApproval } from "./Approvals.jsx";
-import { Button, Card, Empty, ErrorText, Field, Heading, Status } from "./common.jsx";
+import { Button, Card, Choice, Empty, ErrorText, Field, Heading, Status, Loading, Link } from "./common.jsx";
 import { MarkdownAnswer } from "./log-output.mjs";
 import { activeStates, agentAwareTrigger, runLabels } from "./model.mjs";
 
@@ -17,7 +18,7 @@ function FollowUp({ reminder, cancel, cancelling }) {
       <strong>{awaiting ? "Follow-up scheduled" : "Follow-up"}</strong>
       <ChatTime value={reminder.repliedAt ?? reminder.runAt} />
       {!awaiting && <Status state={reminder.state}>{runLabels[reminder.state] ?? "Cancelled"}</Status>}
-      {reminder.runId && <a href={`#runs/${reminder.runId}`}>Follow-up run log</a>}
+      {reminder.runId && <Link href={`#runs/${reminder.runId}`}>Follow-up run log</Link>}
     </div>
     <p>{reminder.task}</p>
     {awaiting && <Button variant="plain" disabled={cancelling} onClick={cancel}>Cancel follow-up</Button>}
@@ -96,23 +97,21 @@ export function AgentChat({ agent, api, data, go, inbox, refreshApprovals }) {
 
   return <>
     <Heading title={agent ? `Chat with ${agent.name}` : "Chat"}
-      action={agent && <><a href={`#agents/${agent.id}/queue`}>Task queue</a>
-        <a href={`#agents/${agent.id}/edit`}>Agent settings</a></>} />
+      action={agent && <><Link href={`#agents/${agent.id}/queue`}>Task queue</Link>
+        <Link href={`#agents/${agent.id}/edit`}>Agent settings</Link></>} />
     <div className="chat-shell stack">
       <Card className="panel chat-controls">
-        <Field label="Agent"><select value={id ?? ""} onChange={(event) => go(`chat/${event.target.value}`)}>
-          <option value="" disabled>Choose an agent</option>
-          {data.agents.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-        </select></Field>
+        <Field label="Agent"><Choice value={id} onChange={(value) => go(`chat/${value}`)} placeholder="Choose an agent"
+          options={data.agents.map(({ id, name }) => ({ value: id, label: name }))} /></Field>
         {teammates.length > 0 && <p className="muted">Team · {teammates.map(({ name }) => name).join(", ")}</p>}
       </Card>
       {otherApprovals > 0 && <Card className="panel">
-        <p role="status"><a href="#approvals">{otherApprovals} {otherApprovals === 1 ? "approval waiting" : "approvals waiting"} in Inbox</a></p>
+        <p role="status"><Link href="#approvals">{otherApprovals} {otherApprovals === 1 ? "approval waiting" : "approvals waiting"} in Inbox</Link></p>
       </Card>}
       {!id ? <Card><Empty title="Choose an agent to message" action={!data.agents.length &&
         <Button variant="primary" onClick={() => go("agents/new")}>Create an agent</Button>} /></Card> : <>
         <ErrorText message={error} />
-        {turns === null ? <p role="status">Loading chat…</p> : <Card className="panel chat-panel">
+        {turns === null ? <Loading>Loading chat…</Loading> : <Card className="panel chat-panel">
           {turns.length ? <ol className="chat-thread" aria-label="Chat messages" ref={list}>
             {turns.map((turn) => <li key={turn.id}>
               <div className="chat-message human-message">
@@ -122,11 +121,11 @@ export function AgentChat({ agent, api, data, go, inbox, refreshApprovals }) {
               <div className="chat-message">
                 <div className="chat-meta"><strong>{agent.name}</strong>
                   <ChatTime value={turn.repliedAt} />
-                  <a href={`#runs/${turn.id}`}>Run log</a>
+                  <Link href={`#runs/${turn.id}`}>Run log</Link>
                   {turn.state !== "done" && <Status state={turn.state} />}</div>
                 {turn.delegations.map((delegation) => <p className="chat-delegation" key={delegation.id}>
                   {delegation.mode === "task" ? "Delegated to " : "Asked "}
-                  <a href={`#runs/${delegation.id}`}>{delegation.name}</a>
+                  <Link href={`#runs/${delegation.id}`}>{delegation.name}</Link>
                   {delegation.state === "awaiting_approval" && ` · ${runLabels[delegation.state]}`}
                 </p>)}
                 {turn.reply ? <MarkdownAnswer text={turn.reply} label={`Reply from ${agent.name}`} />
@@ -140,7 +139,7 @@ export function AgentChat({ agent, api, data, go, inbox, refreshApprovals }) {
             </li>)}
           </ol> : <p className="muted">Send a message to start the conversation.</p>}
           <form className="chat-composer" onSubmit={send}>
-            <Field label="Message"><textarea rows="3" maxLength={4000} value={draft}
+            <Field label="Message"><TextArea rows="3" maxLength={4000} value={draft}
               onChange={(event) => setDraft(event.target.value)} required /></Field>
             <Button type="submit" variant="primary" disabled={sending || pending || !draft.trim()}>
               {sending ? "Sending…" : "Send"}

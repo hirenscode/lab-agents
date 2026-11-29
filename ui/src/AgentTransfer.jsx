@@ -1,9 +1,10 @@
 import React, { useState } from "react";
+import { FileUpload, Icon } from "@hirenscode/hexagon-ui";
 import { agentArchiveFormat, agentArchiveLimit } from "../../src/agent-archive-format.mjs";
-import { Button, Card, ErrorText, Field, Heading } from "./common.jsx";
+import { Button, Card, ErrorText, Heading, Link } from "./common.jsx";
 
 export function ExportAgent({ id }) {
-  return <a href={`/api/agents/${id}/export`} download>Export agent</a>;
+  return <Link href={`/api/agents/${id}/export`} download>Export agent</Link>;
 }
 
 export function ImportAgent({ api, refresh, go }) {
@@ -41,10 +42,11 @@ export function ImportAgent({ api, refresh, go }) {
       description="Create a new agent from an archive with its saved files and history." />
     <Card className="panel narrow"><form className="stack" onSubmit={submit}>
       <ErrorText message={error} />
-      <Field label="Agent archive">
-        <input type="file" accept=".json,application/json" disabled={busy || !!imported} required
-          onChange={(event) => { setFile(event.target.files[0] ?? null); setError(""); }} />
-      </Field>
+      <FileUpload accept=".json,application/json" maxSize={agentArchiveLimit} disabled={busy || !!imported}
+        onUpload={([archive]) => { setFile(archive); setError(""); }} onError={(message) => { setFile(null); setError(message); }}>
+        <Icon name="upload" size={22} aria-hidden="true" />
+        <p>{file ? file.name : "Choose or drop a Lab Agents archive"}</p>
+      </FileUpload>
       <div className="actions end">
         <Button onClick={() => go("agents")} disabled={busy}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={busy || !file}>

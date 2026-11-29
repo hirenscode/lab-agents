@@ -18,10 +18,20 @@
     "fastify": "^5.0.0"
   },
   "devDependencies": {
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
+    "@hirenscode/hexagon-ui": "file:vendor/hirenscode-hexagon-ui-1.1.0.tgz",
+    "lucide-react": "0.468.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
     "vite": "7.3.8"
+  },
+  "overrides": {
+    "@hirenscode/hexagon-ui": {
+      "sharp": "0.35.5",
+      "react-quill": {
+        "quill": "2.0.3"
+      }
+    }
   }
 }

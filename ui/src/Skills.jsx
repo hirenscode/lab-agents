@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Button, Card, Empty, ErrorText, Field, Heading, Status } from "./common.jsx";
+import { Input, TextArea } from "@hirenscode/hexagon-ui";
+import { Button, Card, Details, Empty, ErrorText, Field, Heading, Status, Notice, Loading, Link } from "./common.jsx";
 import { MarkdownAnswer } from "./log-output.mjs";
 
 export function SkillsLibrary({ data, go }) {
@@ -10,7 +11,7 @@ export function SkillsLibrary({ data, go }) {
       {data.skills.map((skill) => {
         const count = data.agents.filter(({ skillIds }) => skillIds.includes(skill.id)).length;
         return <div className="list-row" key={skill.id}>
-          <div><a href={`#skills/${skill.id}`}><strong>{skill.name}</strong></a>
+          <div><Link href={`#skills/${skill.id}`}><strong>{skill.name}</strong></Link>
             {skill.description && <p>{skill.description}</p>}
             <p>{count === 1 ? "1 agent" : `${count} agents`}</p>
           </div>
@@ -69,25 +70,22 @@ export function SkillEditor({ id, api, refresh, go }) {
     <ErrorText message={error} />
     {form ? <Card className="panel narrow">
       <form className="stack" onSubmit={save}>
-        <Field label="Name"><input required maxLength={80} value={form.name}
+        <Field label="Name"><Input required maxLength={80} value={form.name}
           onChange={(event) => set("name", event.target.value)} /></Field>
-        <Field label="Description (optional)"><input maxLength={240} value={form.description}
+        <Field label="Description (optional)"><Input maxLength={240} value={form.description}
           onChange={(event) => set("description", event.target.value)} /></Field>
         <Field label="Instructions" hint="Markdown is supported. Put the most important steps first.">
-          <textarea required maxLength={3000} rows={12} className="markdown" value={form.instructions}
+          <TextArea required maxLength={3000} rows={12} className="markdown" value={form.instructions}
             onChange={(event) => set("instructions", event.target.value)} />
         </Field>
-        {form.instructions.trim() && <details>
-          <summary>Preview</summary>
-          <MarkdownAnswer text={form.instructions} label="Skill preview" />
-        </details>}
-        {form.archived && <p className="notice">Archived skills are skipped in new runs. Restore this skill to use it again.</p>}
+        {form.instructions.trim() && <Details title="Preview"><MarkdownAnswer text={form.instructions} label="Skill preview" /></Details>}
+        {form.archived && <Notice>Archived skills are skipped in new runs. Restore this skill to use it again.</Notice>}
         <div className="actions end">
           {id && <Button className="push-start" disabled={busy} onClick={setArchived}>{form.archived ? "Restore" : "Archive"}</Button>}
           <Button onClick={() => go("skills")}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={busy || !form.name.trim() || !form.instructions.trim()}>Save skill</Button>
         </div>
       </form>
-    </Card> : !error && <p role="status">Loading skill…</p>}
+    </Card> : !error && <Loading>Loading skill…</Loading>}
   </>;
 }
