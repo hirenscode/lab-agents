@@ -1,3 +1,4 @@
+import { revokeFileUpdateGrant } from "../safety/file-update-grants.mjs";
 import { BrainError } from "../brains/ollama.mjs";
 import { SafetyError } from "../errors.mjs";
 import { streamRunEvents } from "../runs/sse.mjs";
@@ -170,13 +171,18 @@ export function installApi(app, services, config, now) {
       reply.code(201).send(engine.sendChat(user.id, identifier(req.params.id), req.body?.message)));
     route("POST", "/agents/:id/runs", (req, reply, { engine, user }) =>
       reply.code(201).send(engine.spawn(user.id, identifier(req.params.id), req.body?.task)));
+    route("GET", "/approvals", (_req, _reply, { engine, user }) => engine.approvalInbox(user.id));
+    route("DELETE", "/approvals/standing/:id", (req, reply, { database, user }) => {
+      revokeFileUpdateGrant(database, user.id, identifier(req.params.id));
+      return reply.code(204).send();
+    });
     route("GET", "/runs", (req, _reply, { engine, user }) =>
       engine.list(user.id, req.query.agentId === undefined ? undefined : identifier(req.query.agentId)));
     route("GET", "/runs/:id", (req, _reply, { engine, user }) => engine.details(user.id, identifier(req.params.id)));
     route("POST", "/runs/:id/kill", (req, _reply, { engine, user }) => engine.kill(user.id, identifier(req.params.id)));
     route("GET", "/runs/:id/events", (req, _reply, { engine, user }) => engine.events(user.id, identifier(req.params.id)));
     route("POST", "/runs/:id/approvals/:approvalId", (req, _reply, { engine, user }) =>
-      engine.decide(user.id, identifier(req.params.id), identifier(req.params.approvalId), req.body?.decision));
+      engine.decide(user.id, identifier(req.params.id), identifier(req.params.approvalId), req.body?.decision, req.body?.allowFutureUpdates));
     route("POST", "/runs/:id/approvals/:approvalId/restore", (req, _reply, { engine, user }) =>
       engine.restore(user.id, identifier(req.params.id), identifier(req.params.approvalId)));
     route("GET", "/runs/:id/stream", async (req, reply, { engine, user }) => {

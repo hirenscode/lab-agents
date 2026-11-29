@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ApprovalCard } from "./Approvals.jsx";
 import { Button, Card, Empty, ErrorText, Heading, Status } from "./common.jsx";
 import { activeStates, completedStates, formatDate, runLabels } from "./model.mjs";
 import { LogOutput, MarkdownAnswer } from "./log-output.mjs";
@@ -6,6 +7,7 @@ import { appendLogEvent, filterLog, logFilters } from "./run-log.mjs";
 
 const logLabels = {
   delta: "Response", weather_data: "Weather source", web_search_data: "Search source", agent_message: "Message sent",
+  file_updated_automatically: "Updated with standing approval",
   reminder_scheduled: "Follow-up scheduled",
   agent_received: "Message received", agent_reply: "Agent reply", agent_message_denied: "Delegation blocked",
 };
@@ -28,6 +30,7 @@ function eventText(event, archiveSourceId) {
       {payload.state && ` · ${runLabels[payload.state]}`}
     </>;
   }
+  if (event.kind === "file_updated_automatically") return payload.path;
   if (event.kind === "tool_call") return payload.tool;
   if (event.kind === "agent_message_denied") return [payload.tool, payload.error].filter(Boolean).join(" · ");
   if (event.kind === "progress") return [payload.phase, `${payload.scanned ?? 0} scanned`,
@@ -153,7 +156,8 @@ export function RunView({ id, api, data, refresh }) {
           <Meter title="Tokens" value={tokens} max={maxTokens} />
           {run.queuePosition && <p className="muted">Queue position {run.queuePosition}</p>}
         </Card>
-        {run.approvals.map((approval) => <Approval key={approval.id} approval={approval} run={run} busy={busy} update={update} />)}
+        {run.approvals.map((approval) => <ApprovalCard key={approval.id} approval={approval} busy={busy} update={update}
+          runId={run.id} pending={run.state === "awaiting_approval" && approval.id === run.approvals.at(-1).id} />)}
       </div>
     </div>
   </>;
@@ -190,36 +194,4 @@ function ConversationAgent({ id, name, current }) {
 function Meter({ title, value, max, unit = "" }) {
   return <label className="meter"><span>{title}<b>{value}{unit} / {max}{unit}</b></span>
     <progress max={max} value={Math.min(value, max)} /></label>;
-}
-
-function Approval({ approval, run, busy, update }) {
-  const { proposal } = approval;
-  const path = `/runs/${run.id}/approvals/${approval.id}`;
-  const pending = run.state === "awaiting_approval" && ["pending", "approved"].includes(approval.status) && !approval.restored
-    && approval.id === run.approvals.at(-1).id;
-  const fileMove = proposal.kind === "quarantine";
-  return <Card className="panel approval">
-    <div className="card-top"><h2>{pending ? "Waiting for your approval" : "Approval"}</h2>
-      <Status state={pending ? "awaiting_approval" : "idle"}>{approval.restored ? "Restored" : approval.status}</Status></div>
-    {fileMove ? <><p>Move <strong>{proposal.path}</strong> to quarantine.</p>
-      {proposal.keep && <p className="muted">Keep {proposal.keep.path}</p>}</> :
-      proposal.kind === "file_write" ? <>
-        <p>{proposal.previous ? "Update" : "Create"} <strong>{[proposal.scope.mountId, proposal.scope.folder, proposal.path].filter(Boolean).join("/")}</strong>.</p>
-        {proposal.previous && <details>
-          <summary>Previous text</summary>
-          <pre className="proposal-text">{proposal.previous.content}</pre>
-        </details>}
-        <pre className="proposal-text">{proposal.content}</pre>
-      </> :
-      <><p>{["memory", "learning"].includes(proposal.name) ? "Add to" : "Update"} <strong>{proposal.name}.md</strong>{proposal.source === "web" && " from web reference data"}.</p>
-        <pre className="proposal-text">{proposal.content}</pre></>}
-    {pending && <div className="actions">
-      <Button variant="primary" disabled={busy} onClick={() => update(path, { decision: "approved" })}>
-        {approval.status === "approved" ? "Retry approved action" : "Approve"}
-      </Button>
-      {approval.status === "pending" && <Button disabled={busy} onClick={() => update(path, { decision: "rejected" })}>Reject</Button>}
-    </div>}
-    {!pending && fileMove && approval.status === "approved" && !approval.restored &&
-      <Button disabled={busy} onClick={() => update(path + "/restore")}>Restore original file</Button>}
-  </Card>;
 }

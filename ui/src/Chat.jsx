@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { PendingApproval } from "./Approvals.jsx";
 import { Button, Card, Empty, ErrorText, Field, Heading, Status } from "./common.jsx";
 import { MarkdownAnswer } from "./log-output.mjs";
 import { activeStates, agentAwareTrigger, runLabels } from "./model.mjs";
@@ -25,7 +26,7 @@ function FollowUp({ reminder, cancel, cancelling }) {
   </div>;
 }
 
-export function AgentChat({ agent, api, data, go }) {
+export function AgentChat({ agent, api, data, go, inbox, refreshApprovals }) {
   const [turns, setTurns] = useState(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -36,6 +37,11 @@ export function AgentChat({ agent, api, data, go }) {
   const id = agent?.id;
   const latest = turns?.at(-1);
   const pending = activeStates.has(latest?.state);
+  const turnIds = new Set(turns?.map(({ id }) => id));
+  const approvals = inbox?.pending ?? [];
+  const chatApprovals = approvals.filter(({ chatRunId }) => turnIds.has(chatRunId));
+  const otherApprovals = approvals.length - chatApprovals.length;
+  const visibleApprovalIds = chatApprovals.map(({ id }) => id).join(",");
   const teammates = (agent?.config.teamIds ?? []).map((member) => data.agents.find(({ id }) => id === member))
     .filter((member) => member && agentAwareTrigger(data.triggers[member.id])?.enabled);
 
@@ -60,7 +66,7 @@ export function AgentChat({ agent, api, data, go }) {
 
   useEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [latest?.id, latest?.reply, latest?.reminders?.map(({ reply, state }) => reply + state).join("\0")]);
+  }, [latest?.id, latest?.reply, latest?.reminders?.map(({ reply, state }) => reply + state).join("\0"), visibleApprovalIds]);
 
   async function send(event) {
     event.preventDefault();
@@ -100,6 +106,9 @@ export function AgentChat({ agent, api, data, go }) {
         </select></Field>
         {teammates.length > 0 && <p className="muted">Team · {teammates.map(({ name }) => name).join(", ")}</p>}
       </Card>
+      {otherApprovals > 0 && <Card className="panel">
+        <p role="status"><a href="#approvals">{otherApprovals} {otherApprovals === 1 ? "approval waiting" : "approvals waiting"} in Inbox</a></p>
+      </Card>}
       {!id ? <Card><Empty title="Choose an agent to message" action={!data.agents.length &&
         <Button variant="primary" onClick={() => go("agents/new")}>Create an agent</Button>} /></Card> : <>
         <ErrorText message={error} />
@@ -124,6 +133,8 @@ export function AgentChat({ agent, api, data, go }) {
                   : turn.error ? <p className="muted">{turn.error}</p>
                     : turn.state === "done" && <p className="muted">This run finished without a reply.</p>}
               </div>
+              {chatApprovals.filter(({ chatRunId }) => chatRunId === turn.id).map((approval) =>
+                <PendingApproval key={approval.id} approval={approval} api={api} refresh={refreshApprovals} compact />)}
               {turn.reminders?.map((item) => <FollowUp key={item.triggerId} reminder={item} cancelling={cancelling !== null}
                 cancel={() => cancelFollowUp(item.triggerId)} />)}
             </li>)}

@@ -89,7 +89,7 @@ export function createToolRegistry({ pathGuard, dataDir, fetchAllowed = createUr
         content: { type: "string", maxLength: MAX_FILE_BYTES, description: "The exact UTF-8 text to save, up to 16 KiB." },
       }),
       describe: (scope) => `Propose creating a text file inside ${fileDescription(scope)} or updating a file you created. ` +
-        "The owner must approve each write. Use a relative path and provide the complete new text.",
+        "New files and updates without standing approval require the owner to approve. Use a relative path and provide the complete new text.",
       run(args, { scope, userId, agentId }, signal) {
         return { proposal: prepareFileWrite({ ...args, database, pathGuard, scope, userId, agentId, signal }) };
       },

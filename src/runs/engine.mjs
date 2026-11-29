@@ -1,8 +1,10 @@
 import { recordAudit } from "../db/audit.mjs";
 import { SafetyError } from "../errors.mjs";
+import { hasFileUpdateGrant } from "../safety/file-update-grants.mjs";
 import { applyFileWrite } from "../safety/file-write.mjs";
 import { moveToQuarantine, restoreFromQuarantine } from "../safety/quarantine.mjs";
 import { assertToolMix, toolCapabilities } from "../tools/registry.mjs";
+import { createApprovalInbox } from "./approval-inbox.mjs";
 import { createAgentChat } from "./chat.mjs";
 import { energySettings, trimMessages } from "./energy.mjs";
 import { agentMessageError, createAgentMessages, maxAgentMessageHops, messageTools, receivingAgent } from "./agent-messages.mjs";
@@ -45,6 +47,7 @@ export function createRunEngine(database, {
   const pools = new Map();
   const messages = createAgentMessages(database);
   const chat = createAgentChat(database);
+  const approvalInbox = createApprovalInbox(database);
   const reminders = createReminders(database, now);
   const cancelUnstarted = database.prepare(`
     UPDATE triggers SET enabled=0,next_run_at=NULL WHERE kind='once' AND enabled=1
@@ -205,6 +208,51 @@ export function createRunEngine(database, {
     kick(childId);
   }
 
+  function applyApprovedFile(runId, agent, proposal, approvalId, options) {
+    const config = agent.tools.find((tool) => tool.id === proposal.toolInstanceId && tool.type === "file_writer");
+    if (!config) reject("invalid_approval", "The File Writer setup is no longer attached");
+    const key = proposal.previous ? "updated" : "created";
+    return { [key]: applyFileWrite({ database, pathGuard, config, proposal, approvalId, userId: agent.owner_id,
+      agentId: agent.id, runId, now, ...options }) };
+  }
+
+  function finishAutomaticWrite(runId, agent, checkpoint) {
+    const { approvalId, approvalTool } = checkpoint;
+    const row = database.prepare("SELECT proposal_json FROM approvals WHERE id=? AND run_id=? AND automatic=1")
+      .get(approvalId, runId);
+    const proposal = JSON.parse(row.proposal_json);
+    let result;
+    let failure;
+    try {
+      if (checkpoint.webDerived) reject("invalid_approval", "Web-derived file changes require review");
+      result = applyApprovedFile(runId, agent, proposal, approvalId, { automatic: true });
+    } catch (error) {
+      failure = error instanceof SafetyError ? error.message : "Automatic update could not finish. Review the proposal to retry.";
+    }
+
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      delete checkpoint.automaticWrite;
+      if (failure) {
+        database.prepare("UPDATE approvals SET automatic=0 WHERE id=?").run(approvalId);
+        save(runId, checkpoint);
+        state(runId, "awaiting_approval", { approvalId, error: failure });
+      } else {
+        database.prepare("UPDATE approvals SET status='approved',decided_at=? WHERE id=?").run(time(), approvalId);
+        checkpoint.toolResults.push(toolMessage(approvalTool, { decision: "approved", automatic: true, ...result }));
+        delete checkpoint.approvalId;
+        delete checkpoint.approvalTool;
+        save(runId, checkpoint);
+        event(runId, "file_updated_automatically", { approvalId, path: [proposal.scope.mountId, proposal.parent, proposal.path.split("/").at(-1)].filter(Boolean).join("/") });
+      }
+      database.exec("COMMIT");
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+    return !!failure;
+  }
+
   async function runTools(runId, agent, checkpoint, signal, elapsed) {
     const response = checkpoint.messages.at(-1);
     while (checkpoint.callIndex < response.tool_calls.length) {
@@ -275,13 +323,24 @@ export function createRunEngine(database, {
       checkpoint.callIndex++;
       if (result?.proposal) {
         const proposal = { ...result.proposal, ...(config && { toolInstanceId: config.id }) };
-        const inserted = database.prepare("INSERT INTO approvals(run_id,proposal_json) VALUES(?,?)")
-          .run(runId, JSON.stringify(proposal));
-        checkpoint.approvalId = Number(inserted.lastInsertRowid);
-        checkpoint.approvalTool = call.name;
-        save(runId, checkpoint);
-        state(runId, "awaiting_approval", { approvalId: checkpoint.approvalId });
-        return true;
+        const automatic = proposal.kind === "file_write" && !checkpoint.webDerived
+          && hasFileUpdateGrant(database, agent.owner_id, agent.id, proposal);
+        database.exec("BEGIN IMMEDIATE");
+        try {
+          const inserted = database.prepare("INSERT INTO approvals(run_id,proposal_json,automatic) VALUES(?,?,?)")
+            .run(runId, JSON.stringify(proposal), Number(automatic));
+          checkpoint.approvalId = Number(inserted.lastInsertRowid);
+          checkpoint.approvalTool = call.name;
+          if (automatic) checkpoint.automaticWrite = true;
+          save(runId, checkpoint);
+          if (!automatic) state(runId, "awaiting_approval", { approvalId: checkpoint.approvalId });
+          database.exec("COMMIT");
+        } catch (error) {
+          database.exec("ROLLBACK");
+          throw error;
+        }
+        if (!automatic || finishAutomaticWrite(runId, agent, checkpoint)) return true;
+        continue;
       }
       checkpoint.toolResults.push(toolMessage(call?.name ?? "unknown", result));
       save(runId, checkpoint);
@@ -351,6 +410,7 @@ export function createRunEngine(database, {
     };
     if (incoming?.input_web === 1 || history?.some(({ webDerived }) => webDerived)) checkpoint.webDerived = true;
     messages.reserveRun(runId, agent.tools, checkpoint.webDerived);
+    if (checkpoint.automaticWrite && finishAutomaticWrite(runId, agent, checkpoint)) return;
     if (checkpoint.messageId) {
       const result = messages.reply(checkpoint.messageId, runId);
       if (result.source === "web") checkpoint.webDerived = true;
@@ -460,7 +520,7 @@ export function createRunEngine(database, {
     const { resume_json, tokens_json, ...visible } = row;
     return { ...visible, tokens: JSON.parse(tokens_json), queuePosition: queuePosition(id),
       approvals: database.prepare(`
-        SELECT a.id,a.status,a.proposal_json,a.decided_at,EXISTS(
+        SELECT a.id,a.status,a.proposal_json,a.decided_at,a.automatic,EXISTS(
           SELECT 1 FROM audit_log l WHERE l.user_id=? AND l.action='quarantine_restore'
             AND json_extract(l.detail_json,'$.approvalId')=a.id
         ) AS restored FROM approvals a WHERE a.run_id=? ORDER BY a.id
@@ -492,7 +552,7 @@ export function createRunEngine(database, {
       for (const { controller } of tasks) controller.abort();
       await Promise.all(tasks.map(({ promise }) => promise));
     },
-    resumeWaiting, get,
+    resumeWaiting, get, approvalInbox,
     recentMessages: (userId) => messages.recent(userId),
     details(userId, id) {
       const run = get(userId, id);
@@ -555,7 +615,7 @@ export function createRunEngine(database, {
       for (const runId of stopped) active.get(runId)?.controller.abort();
       return get(userId, id);
     },
-    decide(userId, runId, approvalId, decision) {
+    decide(userId, runId, approvalId, decision, allowFutureUpdates = false) {
       const run = get(userId, runId);
       const approval = run.approvals.find(({ id }) => id === approvalId);
       const saved = JSON.parse(read(runId).resume_json);
@@ -563,11 +623,17 @@ export function createRunEngine(database, {
           !["approved", "rejected"].includes(decision) || !["pending", decision].includes(approval.status)) {
         reject("invalid_approval", "Approval is no longer available");
       }
+      if (typeof allowFutureUpdates !== "boolean" ||
+          (allowFutureUpdates && (decision !== "approved" || approval.proposal.kind !== "file_write" || approval.status !== "pending"))) {
+        reject("invalid_approval", "Standing approval applies only when approving a proposed file write");
+      }
       if (approval.status === "pending") {
         database.exec("BEGIN IMMEDIATE");
         try {
-          database.prepare("UPDATE approvals SET status=?,decided_by=?,decided_at=? WHERE id=? AND status='pending'")
-            .run(decision, userId, time(), approvalId);
+          const changed = database.prepare(`UPDATE approvals SET status=?,decided_by=?,decided_at=?,
+            proposal_json=CASE WHEN ? THEN json_set(proposal_json,'$.allowFutureUpdates',json('true')) ELSE proposal_json END
+            WHERE id=? AND status='pending'`).run(decision, userId, time(), Number(allowFutureUpdates), approvalId);
+          if (!changed.changes) reject("invalid_approval", "Approval is no longer available");
           recordAudit(database, { userId, runId, action: "approval", decision, approvalId }, now);
           database.exec("COMMIT");
         } catch (error) { database.exec("ROLLBACK"); throw error; }
@@ -580,11 +646,9 @@ export function createRunEngine(database, {
           if (!config) reject("invalid_approval", "The tool scope is no longer available");
           moveToQuarantine({ database, pathGuard, scope: config.scope, permission: config.permission, approvalId, userId, now });
         } else if (approval.proposal.kind === "file_write") {
-          const config = agent.tools.find((tool) => tool.id === approval.proposal.toolInstanceId && tool.type === "file_writer");
-          if (!config) reject("invalid_approval", "The File Writer setup is no longer attached");
-          const key = approval.proposal.previous ? "updated" : "created";
-          result[key] = applyFileWrite({ database, pathGuard, config, proposal: approval.proposal,
-            approvalId, userId, agentId: agent.id, runId, now });
+          Object.assign(result, applyApprovedFile(runId, agent, approval.proposal, approvalId, {
+            allowFutureUpdates: allowFutureUpdates || approval.proposal.allowFutureUpdates === true,
+          }));
         } else if (approval.proposal.kind === "personality" && personality?.applyProposal) {
           const ownMemory = approval.proposal.selfMemory === true && approval.proposal.name === "memory";
           if (!ownMemory && !agent.tools.some((tool) => tool.id === approval.proposal.toolInstanceId && tool.type === "personality_proposal")) {

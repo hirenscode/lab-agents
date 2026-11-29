@@ -219,6 +219,34 @@ test("Agent Message tool setup requires a receiving agent owned by the signed-in
   assert.equal(denied.json().code, "agent_message_denied");
 });
 
+test("approval inbox requires a session and isolates queued decisions and standing grants by owner", async (t) => {
+  const { app, dir } = appFixture(t, await fakeDsm(t));
+  const owner = await login(app, "owner");
+  const other = await login(app, "other");
+  const { id, owner_id } = (await app.inject({ method: "POST", url: "/api/agents", headers: owner, payload: agent })).json();
+  const db = openDatabase(join(dir, "lab-agents.sqlite"));
+  t.after(() => db.close());
+  const { lastInsertRowid: runId } = db.prepare(`
+    INSERT INTO runs(agent_id,owner_id,state,task,created_at,resume_json)
+    VALUES(?,?,'awaiting_approval','Fixture','now','{"approvalId":1}')
+  `).run(id, owner_id);
+  db.prepare("INSERT INTO approvals(id,run_id,proposal_json) VALUES(1,?,?)")
+    .run(runId, JSON.stringify({ kind: "personality", name: "memory", content: "Fixture" }));
+  db.prepare("INSERT INTO file_update_grants(id,owner_id,agent_id,mount_id,relative_path,created_at) VALUES(1,?,?,'test','report.md','now')")
+    .run(owner_id, id);
+  assert.equal((await app.inject("/api/approvals")).statusCode, 401);
+  const inbox = await app.inject({ url: "/api/approvals", headers: owner });
+  assert.equal(inbox.statusCode, 200);
+  assert.equal(inbox.json().pending[0].runId, Number(runId));
+  assert.equal(inbox.json().standing[0].path, "report.md");
+  assert.deepEqual((await app.inject({ url: "/api/approvals", headers: other })).json(), { pending: [], standing: [] });
+  const revoke = "/api/approvals/standing/1";
+  assert.equal((await app.inject({ method: "DELETE", url: revoke, headers: other })).statusCode, 404);
+  assert.equal((await app.inject({ method: "DELETE", url: revoke, headers: { cookie: owner.cookie } })).statusCode, 403);
+  assert.equal((await app.inject({ method: "DELETE", url: revoke, headers: owner })).statusCode, 204);
+  assert.deepEqual((await app.inject({ url: "/api/approvals", headers: owner })).json().standing, []);
+});
+
 test("local admin uses a scrypt credential with an HttpOnly session and can sign out", async (t) => {
   const { app, dir } = appFixture(t);
   const db = openDatabase(initializeDataDirectory(dir));

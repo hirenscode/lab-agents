@@ -23,4 +23,6 @@ Keep the app's existing `/data` mount and preserve any existing records in `LAB_
 2. Select the writable share. Enter an existing folder such as `reports/daily`, or leave it blank to use the share root.
 3. Save the setup and attach it to your agent. The existing tool rules place web access and file-changing tools on separate agents.
 4. Ask the agent to save its output to a relative filename, such as `summary-2026-11-26.md`. Any subfolder in the filename must already exist.
-5. Open the run and review **Waiting for your approval**. Approve the creation or update, or reject the proposal.
+5. Review the request in Chat, **Inbox**, or the run. Approve or reject the creation or update. To give that agent standing approval to maintain the same file, select **Allow this agent to update this file in the future** before approving.
+
+Standing approval covers updates to that exact owned file. New files and other paths still require review. Automatic updates appear in the run log. Revoke standing approval from **Inbox → Standing file approvals**.

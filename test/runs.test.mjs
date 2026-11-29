@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openDatabase } from "../src/db/database.mjs";
+import { revokeFileUpdateGrant } from "../src/safety/file-update-grants.mjs";
 import { createPathGuard, FILE_WRITE_PREFIX } from "../src/safety/path-guard.mjs";
 import { createPersonalityFiles } from "../src/personality/files.mjs";
 import { createToolRegistry } from "../src/tools/registry.mjs";
@@ -293,6 +294,80 @@ test("file writer publishes the previewed bytes only after owner approval and re
   assert.deepEqual(JSON.parse(observed[1].at(-1).content), {
     decision: "approved", created: { path: writerArgs.path, bytes: Buffer.byteLength(writerArgs.content) },
   });
+});
+
+test("standing approval updates only the authorized file and can be revoked", async (t) => {
+  const { engine, db, state, folder, observed } = fixture(t, { type: "file_writer", script({ messages }) {
+    const last = messages.at(-1);
+    if (last.role === "tool") return answer("Finished");
+    const [path, content] = last.content.split("|");
+    return answer("", [call(12, { path, content })]);
+  } });
+  mkdirSync(join(folder, "reports"));
+  const output = join(folder, writerArgs.path);
+  const create = engine.sendChat(1, 10, writerArgs.path + "|Original text");
+  const { approvals: [first] } = await state(create.id, "awaiting_approval");
+  const [pending] = engine.approvalInbox(1).pending;
+  assert.equal(pending.id, first.id);
+  assert.equal(pending.chatRunId, create.id);
+  assert.equal(pending.agentName, "Agent");
+  assert.deepEqual(engine.approvalInbox(2), { pending: [], standing: [] });
+  assert.throws(() => engine.decide(1, create.id, first.id, "rejected", true), { code: "invalid_approval" });
+  engine.decide(1, create.id, first.id, "approved", true);
+  await state(create.id, "done");
+  const [standing] = engine.approvalInbox(1).standing;
+  assert.deepEqual({ ...standing }, { id: standing.id, agentId: 10, agentName: "Agent", mountId: "files", path: writerArgs.path });
+  assert.throws(() => revokeFileUpdateGrant(db, 2, standing.id), { code: "not_found" });
+
+  const update = engine.sendChat(1, 10, writerArgs.path + "|Revised text");
+  const { approvals: [applied] } = await state(update.id, "done");
+  assert.equal(applied.status, "approved");
+  assert.equal(applied.automatic, 1);
+  assert.equal(readFileSync(output, "utf8"), "Revised text");
+  assert.deepEqual(engine.approvalInbox(1).pending, []);
+  assert.ok(engine.events(1, update.id).some(({ kind }) => kind === "file_updated_automatically"));
+  assert.equal(JSON.parse(observed.at(-1).at(-1).content).automatic, true);
+  assert.equal(db.prepare("SELECT decided_by FROM approvals WHERE id=?").get(applied.id).decided_by, null);
+
+  const unrelated = engine.sendChat(1, 10, "reports/other.md|Requires review");
+  const { approvals: [other] } = await state(unrelated.id, "awaiting_approval");
+  assert.equal(existsSync(join(folder, "reports", "other.md")), false);
+  engine.decide(1, unrelated.id, other.id, "rejected");
+  await state(unrelated.id, "done");
+
+  revokeFileUpdateGrant(db, 1, standing.id);
+  const next = engine.sendChat(1, 10, writerArgs.path + "|Again requires review");
+  await state(next.id, "awaiting_approval");
+  assert.equal(engine.approvalInbox(1).pending[0].runId, next.id);
+  assert.deepEqual(engine.approvalInbox(1).standing, []);
+  assert.equal(readFileSync(output, "utf8"), "Revised text");
+});
+
+test("a restarted standing update finishes the saved approval without repeating the write", async (t) => {
+  const { engine, db, state, output } = writerFixture(t);
+  const create = engine.spawn(1, 10);
+  const { approvals: [first] } = await state(create.id, "awaiting_approval");
+  engine.decide(1, create.id, first.id, "approved", true);
+  await state(create.id, "done");
+
+  db.exec(`CREATE TRIGGER fail_automatic_checkpoint BEFORE UPDATE OF status ON approvals WHEN OLD.automatic=1
+    BEGIN SELECT RAISE(ABORT, 'checkpoint unavailable'); END`);
+  const update = engine.spawn(1, 10);
+  const { approvals: [interrupted] } = await state(update.id, "failed");
+  assert.equal(interrupted.status, "pending");
+  assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE action='file_update'").get());
+  const publishedMarker = db.prepare("SELECT marker_id FROM agent_written_files").get().marker_id;
+
+  db.exec("DROP TRIGGER fail_automatic_checkpoint");
+  // A process exit at the same point leaves the run running for startup recovery.
+  db.prepare("UPDATE runs SET state='running',ended_at=NULL,error=NULL WHERE id=?").run(update.id);
+  engine.start();
+  const { approvals: [recovered] } = await state(update.id, "done");
+  assert.equal(recovered.status, "approved");
+  assert.equal(recovered.id, interrupted.id);
+  assert.equal(db.prepare("SELECT marker_id FROM agent_written_files").get().marker_id, publishedMarker);
+  assert.equal(db.prepare("SELECT count(*) AS total FROM audit_log WHERE action='file_update'").get().total, 1);
+  assert.equal(readFileSync(output, "utf8"), writerArgs.content);
 });
 
 test("rejecting a file write leaves the destination empty", async (t) => {

@@ -5,6 +5,7 @@ import {
 import { join, relative } from "node:path";
 import { recordAudit } from "../db/audit.mjs";
 import { SafetyError } from "../errors.mjs";
+import { hasFileUpdateGrant, recordFileUpdateGrant } from "./file-update-grants.mjs";
 import { FILE_WRITE_PREFIX } from "./path-guard.mjs";
 import { assertPermission } from "./permissions.mjs";
 
@@ -135,7 +136,8 @@ function publishFile(folder, destination, proposal, owner, agentId, userId) {
   }
 }
 
-export function applyFileWrite({ database, pathGuard, config, proposal, approvalId, userId, agentId, runId, now }) {
+export function applyFileWrite({ database, pathGuard, config, proposal, approvalId, userId, agentId, runId, now,
+  automatic = false, allowFutureUpdates = false }) {
   assertPermission(config.permission, "propose");
   const { scope } = config;
   if (proposal.scope.mountId !== scope.mountId || proposal.scope.folder !== (scope.folder ?? "")) {
@@ -164,6 +166,9 @@ export function applyFileWrite({ database, pathGuard, config, proposal, approval
           AND json_extract(detail_json,'$.approvalId')=?
       `).get(userId, action, approvalId);
       if (!recorded) {
+        if (automatic && !hasFileUpdateGrant(database, userId, agentId, proposal)) {
+          throw new SafetyError("standing_approval_revoked", "Standing approval was revoked");
+        }
         const owner = ownerAt(database, scope.mountId, relativePath);
         publishFile(folder, destination, proposal, owner, agentId, userId);
         retired = owner?.marker_id;
@@ -173,6 +178,7 @@ export function applyFileWrite({ database, pathGuard, config, proposal, approval
           ON CONFLICT(mount_id,relative_path) DO UPDATE SET agent_id=excluded.agent_id,owner_id=excluded.owner_id,marker_id=excluded.marker_id
         `).run(scope.mountId, relativePath, agentId, userId, proposal.stagingId);
         recordAudit(database, { action, userId, runId, approvalId }, now);
+        if (allowFutureUpdates) recordFileUpdateGrant(database, { userId, agentId, mountId: scope.mountId, relativePath, now });
       }
       database.exec("COMMIT");
     } catch (error) {

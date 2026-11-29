@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createApi } from "./api.mjs";
+import { ApprovalInbox } from "./Approvals.jsx";
 import { AgentChat } from "./Chat.jsx";
 import { AgentHierarchy } from "./Hierarchy.jsx";
 import { AgentEditor, AgentHistory, AgentTaskQueue, Agents, DuplicateFinderPreset } from "./Agents.jsx";
@@ -76,6 +77,7 @@ function Login({ onLogin, theme, switchTheme }) {
 function Console({ session, onLogout, theme, switchTheme }) {
   const [path, setPath] = useState(route);
   const [data, setData] = useState(null);
+  const [inbox, setInbox] = useState(null);
   const [error, setError] = useState("");
   const api = useMemo(() => createApi(session.csrfToken), [session.csrfToken]);
   const refresh = useCallback(async () => {
@@ -88,6 +90,30 @@ function Console({ session, onLogout, theme, switchTheme }) {
     if (err.status === 401) onLogout();
     else setError(err.message);
   }, [onLogout]);
+
+  const approvalRequest = useRef(0);
+  const refreshApprovals = useCallback(async (signal) => {
+    const request = ++approvalRequest.current;
+    const result = await api("/approvals", { signal });
+    if (!signal?.aborted && request === approvalRequest.current) setInbox(result);
+  }, [api]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    function refreshVisible() {
+      if (!document.hidden) void refreshApprovals(controller.signal).catch((err) => {
+        if (!controller.signal.aborted) report(err);
+      });
+    }
+    refreshVisible();
+    const timer = setInterval(refreshVisible, 1500);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
+  }, [refreshApprovals, report]);
 
   useEffect(() => {
     const change = () => setPath(route());
@@ -118,8 +144,10 @@ function Console({ session, onLogout, theme, switchTheme }) {
     const agent = data.agents.find(({ id }) => String(id) === selection);
     if (section === "chat") {
       const selected = chatAgent(data.agents, selection);
-      view = <AgentChat key={selected?.id ?? "picker"} agent={selected} {...common} />;
+      view = <AgentChat key={selected?.id ?? "picker"} agent={selected} {...common} inbox={inbox} refreshApprovals={refreshApprovals} />;
     }
+    else if (section === "approvals") view = inbox ? <ApprovalInbox inbox={inbox} api={api} refresh={refreshApprovals} />
+      : <p role="status">Loading approvals…</p>;
     else if (section === "skills" && selection === "new") view = <SkillEditor key="new" {...common} />;
     else if (section === "skills" && /^\d+$/.test(selection ?? "")) view = <SkillEditor key={selection} id={selection} {...common} />;
     else if (section === "skills" && !selection) view = <SkillsLibrary {...common} />;
@@ -142,7 +170,7 @@ function Console({ session, onLogout, theme, switchTheme }) {
     <header className="top-bar"><div className="top-inner">
       <Logo />
       <nav className="main-nav" aria-label="Main navigation">
-        {[["chat", "Chat"], ["agents", "Agents"], ["tools", "Tools"], ["skills", "Skills"], ["brains", "Brains"]].map(([key, label]) =>
+        {[["chat", "Chat"], ["approvals", inbox?.pending.length ? `Inbox (${inbox.pending.length})` : "Inbox"], ["agents", "Agents"], ["tools", "Tools"], ["skills", "Skills"], ["brains", "Brains"]].map(([key, label]) =>
           <a key={key} href={"#" + key} aria-current={mainMenu === key ? "page" : undefined}>{label}</a>)}
       </nav>
       <div className="top-right">

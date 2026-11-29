@@ -144,7 +144,7 @@ test("a delegated task waits for the receiving agent's normal approval before re
   f.addTool(21, 20, "file_mover", { mountId: "share" }, "propose");
   const source = join(f.shared, "sample.txt");
   writeFileSync(source, "fixture");
-  const parent = f.engine.spawn(1, 10);
+  const parent = f.engine.sendChat(1, 10, "Move the test file");
   await f.waiting(parent.id, "waiting_for_agent");
   const [message] = f.messages();
   const child = await f.waiting(message.child_run_id, "awaiting_approval");
@@ -154,6 +154,10 @@ test("a delegated task waits for the receiving agent's normal approval before re
   assert.equal(waiting.conversation[0].message, "Move the test file");
   assert.equal(waiting.conversation[0].state, "awaiting_approval");
   assert.equal(waiting.conversation[0].reply, "");
+  const [pending] = f.engine.approvalInbox(1).pending;
+  assert.equal(pending.runId, child.id);
+  assert.equal(pending.chatRunId, parent.id);
+  assert.equal(pending.agentName, "Receiver");
   f.engine.decide(1, child.id, child.approvals[0].id, "approved");
   await f.waiting(parent.id, "done");
   assert.equal(existsSync(source), false);

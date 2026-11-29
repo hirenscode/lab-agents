@@ -41,7 +41,7 @@ sudo chown YOUR_NAS_USER /volume1/docker/lab-agents
 - Update the NAS: tag a new version (`v0.1.1`), set `TAG` in `.env`, then rebuild the project.
 - Weather is available in the Tools library. See [the Weather tool guide](docs/weather.md).
 - [Web Search](docs/web-search.md) finds public pages and uses a server-side Brave Search API key.
-- [File Writer](docs/file-writer.md) creates text files in a configured share after you review and approve each write.
+- [File Writer](docs/file-writer.md) creates text files in a configured share with your approval. Review requests in Chat or Inbox and optionally allow future updates to a specific file.
 - Agents can ask questions and delegate tasks using [Agent Aware](docs/agent-aware.md).
 - Chat with a reusable [Executive Assistant](docs/executive-assistant.md) and delegate to its team.
 - Share and maintain reusable Markdown playbooks in the [Skills library](docs/skills.md).
