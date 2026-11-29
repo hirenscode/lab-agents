@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Checkbox, ConfigProvider, HexagonLogo, Icon, Input, Navbar, NavActions, NavBrand, NavGroup, NavItem, useDesignTokens } from "@hirenscode/hexagon-ui";
+import { Checkbox, ConfigProvider, HexagonLogo, Icon, Input, MobileDrawer, MobileMenuToggle, Navbar, NavActions, NavBrand, NavGroup, NavItem, useDesignTokens } from "@hirenscode/hexagon-ui";
 import { createRoot } from "react-dom/client";
 import { createApi } from "./api.mjs";
 import { ApprovalInbox } from "./Approvals.jsx";
@@ -94,6 +94,10 @@ function Login({ onLogin, theme, switchTheme }) {
 
 function Console({ session, onLogout, theme, switchTheme }) {
   const [path, setPath] = useState(route);
+  const previousPath = useRef(path);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuTrigger = useRef(null);
+  const main = useRef(null);
   const [data, setData] = useState(null);
   const [inbox, setInbox] = useState(null);
   const [error, setError] = useState("");
@@ -134,9 +138,15 @@ function Console({ session, onLogout, theme, switchTheme }) {
   }, [refreshApprovals, report]);
 
   useEffect(() => {
-    const change = () => setPath(route());
+    const change = () => { setMenuOpen(false); setPath(route()); };
+    const desktop = matchMedia("(width > 960px)");
+    const resize = () => { if (desktop.matches) setMenuOpen(false); };
     window.addEventListener("hashchange", change);
-    return () => window.removeEventListener("hashchange", change);
+    desktop.addEventListener("change", resize);
+    return () => {
+      window.removeEventListener("hashchange", change);
+      desktop.removeEventListener("change", resize);
+    };
   }, []);
   useEffect(() => {
     void refresh().catch(report);
@@ -144,9 +154,12 @@ function Console({ session, onLogout, theme, switchTheme }) {
     return () => clearInterval(timer);
   }, [refresh, report]);
   useEffect(() => {
+    if (previousPath.current === path) return;
+    previousPath.current = path;
     window.scrollTo(0, 0);
-    document.querySelector("main h1")?.focus({ preventScroll: true });
-  }, [path, Boolean(data)]);
+    const target = main.current.querySelector("h1") ?? main.current;
+    target.focus({ preventScroll: true });
+  }, [path]);
 
   async function act(operation) {
     setError("");
@@ -156,6 +169,20 @@ function Console({ session, onLogout, theme, switchTheme }) {
   const available = data?.brains.filter((brain) => brain.enabled && brain.online) ?? [];
   const primary = available[0];
   const mainMenu = section === "runs" ? "agents" : section;
+  const navigation = [
+    ["chat", "Chat"], ["approvals", inbox?.pending.length ? `Inbox (${inbox.pending.length})` : "Inbox"],
+    ["agents", "Agents"], ["tools", "Tools"], ["skills", "Skills"], ["brains", "Brains"],
+  ];
+  const closeMenu = () => { setMenuOpen(false); menuTrigger.current?.focus(); };
+  const signOut = () => act(async () => { await api("/logout", { method: "POST" }); onLogout(); });
+
+  function skipToContent(event) {
+    event.preventDefault();
+    const target = main.current.querySelector("h1") ?? main.current;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "start" });
+  }
+
   let view;
   if (data) {
     const common = { api, data, refresh, go: navigate, act };
@@ -184,21 +211,36 @@ function Console({ session, onLogout, theme, switchTheme }) {
     else view = <Heading title="Page unavailable" back={{ href: "#agents", label: "Agents" }} />;
   }
   return <>
-    <Link className="skip" href="#main" onClick={(event) => { event.preventDefault(); document.getElementById("main").focus(); }}>Skip to content</Link>
+    <Link className="skip" href="#main" style={{ position: "absolute", padding: undefined }} onClick={skipToContent}>Skip to content</Link>
     <header><Navbar className="console-navbar">
       <ConsoleBrand />
       <NavGroup className="main-nav">
-        {[["chat", "Chat"], ["approvals", inbox?.pending.length ? `Inbox (${inbox.pending.length})` : "Inbox"], ["agents", "Agents"], ["tools", "Tools"], ["skills", "Skills"], ["brains", "Brains"]].map(([key, label]) =>
-          <NavItem key={key} href={"#" + key} active={mainMenu === key}>{label}</NavItem>)}
+        {navigation.map(([key, label]) => <NavItem key={key} href={"#" + key} active={mainMenu === key}>{label}</NavItem>)}
       </NavGroup>
       <NavActions className="top-right">
         <Status state={primary ? "online" : "idle"}>{primary ? `Brain online · ${primary.name}` : "Brain unavailable"}</Status>
         <span className="username" title={session.user.username}>{session.user.username}</span>
         <ThemeButton theme={theme} switchTheme={switchTheme} />
-        <Button variant="plain" onClick={() => act(async () => { await api("/logout", { method: "POST" }); onLogout(); })}>Sign out</Button>
+        <Button variant="plain" onClick={signOut}>Sign out</Button>
       </NavActions>
+      <MobileMenuToggle className="console-menu-toggle" isOpen={menuOpen} ariaLabel="Open navigation menu"
+        onClick={(event) => { menuTrigger.current = event.currentTarget; setMenuOpen(true); }} />
     </Navbar></header>
-    <main className="shell" id="main" tabIndex="-1">
+    <MobileDrawer isOpen={menuOpen} onClose={closeMenu} position="right" style={{ height: "100dvh" }}>
+      <div className="card-top">
+        <h2>Menu</h2>
+        <Button variant="plain" aria-label="Close navigation menu" onClick={closeMenu}>
+          <Icon name="close" size={18} aria-hidden="true" />
+        </Button>
+      </div>
+      {navigation.map(([key, label]) => <NavItem key={key} href={"#" + key} active={mainMenu === key}
+        onKeyDown={undefined} onClick={closeMenu}>{label}</NavItem>)}
+      <div className="actions">
+        <ThemeButton theme={theme} switchTheme={switchTheme} />
+        <Button variant="plain" onClick={signOut}>Sign out</Button>
+      </div>
+    </MobileDrawer>
+    <main ref={main} className="shell" id="main" tabIndex="-1">
       <ErrorText message={error} />{view ?? (!error && <Loading>Loading console…</Loading>)}
     </main>
   </>;

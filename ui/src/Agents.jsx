@@ -84,12 +84,28 @@ export function Agents({ api, data, refresh, go, act }) {
       action={<><Button onClick={() => go("agents/hierarchy")}>Hierarchy</Button>
         <Button onClick={() => go("agents/import")}>Import agent</Button>
         <Button variant="primary" onClick={() => go("agents/new")}><Icon name="plus" size={16} aria-hidden="true" /> New agent</Button></>} />
-    <Card className="agents-card">
-      {!rows.length ? <Empty title="No agents yet" action={<Button variant="primary" onClick={() => go("agents/new")}>Create your first agent</Button>}>
+    {!rows.length ? <Card>
+      <Empty title="No agents yet" action={<Button variant="primary" onClick={() => go("agents/new")}>Create your first agent</Button>}>
         Choose a brain, add tools, and decide when it should run.
-      </Empty> : <Table className="agents-table" data={rows} columns={agentColumns}
-        sortable={false} striped={false} role="region" aria-label="Agents table" tabIndex={0} />}
-    </Card>
+      </Empty>
+    </Card> : <>
+      <Card className="agents-desktop">
+        <Table className="agents-table" data={rows} columns={agentColumns}
+          sortable={false} striped={false} role="region" aria-label="Agents table" tabIndex={0} />
+      </Card>
+      <ul className="agent-cards" aria-label="Agents">
+        {rows.map((row) => <li key={row.id}>
+          <Card padding="small" className="agent-card">
+            <div className="agent-card-heading"><div>{row.agent}</div><div>{row.status}</div></div>
+            <dl className="agent-card-facts">
+              <dt>Trigger</dt><dd>{row.trigger}</dd>
+              <dt>Tools</dt><dd>{row.tools}</dd>
+            </dl>
+            {row.actions}
+          </Card>
+        </li>)}
+      </ul>
+    </>}
   </>;
 }
 
