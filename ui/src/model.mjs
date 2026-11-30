@@ -14,6 +14,8 @@ export const typeInfo = {
   sqlite_ledger: ["SQLite Transaction Log", "Data", "Proposes a structured entry in a named local ledger for approval."],
   sqlite_table_creator: ["SQLite Table Creator", "Data", "Proposes a new SQLite table with columns and constraints."],
   sqlite_table_dropper: ["SQLite Table Dropper", "Data", "Proposes permanently dropping a selected SQLite table."],
+  sqlite_log: ["SQLite Log", "Data", "Reads a selected table and proposes inserts, updates, or deletes for approval."],
+  sqlite_reader: ["SQLite Reader", "Data", "Reads, filters, and sorts rows in a selected SQLite table."],
   sqlite_ledger_reader: ["SQLite Ledger Reader", "Data", "Looks up approved entries in a named local ledger."],
   portfolio_close: ["Portfolio P/L", "Files", "Read closing prices and unrealized USD profit or loss from local holdings exports."],
   weather: ["Weather", "Web", "Current conditions and up to seven days of forecasts by city or postal code."],

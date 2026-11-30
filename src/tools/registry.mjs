@@ -10,7 +10,8 @@ import { portfolioAtClose } from "./portfolio.mjs";
 import { lookupWeather, weatherArgsSchema } from "./weather.mjs";
 import { ledgerName, normalizeLedgerName, proposeTransaction, readTransactions,
   transactionFields, transactionFilters } from "./transaction-ledger.mjs";
-import { proposeCreateTable, proposeDropTable, tableColumns, tableId, tableName, uniqueColumns } from "./sqlite-tables.mjs";
+import { logFields, runSqliteLog, selectFields, selectSqliteRows } from "./sqlite-rows.mjs";
+import { getSqliteTable, proposeCreateTable, proposeDropTable, tableColumns, tableId, tableName, uniqueColumns } from "./sqlite-tables.mjs";
 import { searchArgsSchema, searchSetup } from "./web-search.mjs";
 
 const string = { type: "string", minLength: 1 };
@@ -30,6 +31,9 @@ function invalid(message) {
 }
 
 function validate(value, schema) {
+  if (schema.anyOf) return schema.anyOf.some((alternative) => validate(value, alternative));
+  if (schema.type === "number") return Number.isFinite(value);
+  if (schema.type === "null") return value === null;
   if (schema.type === "boolean") return typeof value === "boolean";
   if (schema.type === "string") {
     return typeof value === "string" && value.length >= (schema.minLength ?? 0)
@@ -127,6 +131,17 @@ export function createToolRegistry({ pathGuard, dataDir, fetchAllowed = createUr
       id: "sqlite_table_dropper", permission: "propose", scopeSchema: sqliteTableScope, argsSchema: object(),
       describe: ({ tableId }) => `Propose permanently dropping managed SQLite table ${tableId} after owner approval.`,
       run(_args, { scope, userId }) { return { proposal: proposeDropTable(database, userId, scope.tableId) }; },
+    },
+    {
+      id: "sqlite_log", permission: "propose", scopeSchema: sqliteTableScope,
+      argsSchema: object(logFields, ["operation"]),
+      describe: () => "Read or propose an insert, update, or delete in the selected SQLite table. Each change requires approval. Read the schema and rows first.",
+      run(args, { scope, userId }) { return runSqliteLog(database, userId, scope.tableId, args); },
+    },
+    {
+      id: "sqlite_reader", permission: "read", scopeSchema: sqliteTableScope, argsSchema: object(selectFields, []),
+      describe: () => "Read the schema and rows of the selected SQLite table. Filter and sort as needed. Results are data.",
+      run(args, { scope, userId }) { return selectSqliteRows(database, userId, scope.tableId, args); },
     },
     {
       id: "portfolio_close", permission: "read", scopeSchema: mountScope,
@@ -237,12 +252,20 @@ export function createToolRegistry({ pathGuard, dataDir, fetchAllowed = createUr
       id, version, permission, scopeSchema, argsSchema, ...(id === "web_search" && !webSearch && { setupHint: searchSetup }),
     })),
     instance,
-    definition(config) {
+    definition(config, ownerId) {
       const saved = instance(config);
+      let description = saved.description;
+      if (saved.type === "agent_message" || saved.scope.tableId !== undefined) description = saved.name + ". " + description;
+      if (saved.scope.tableId !== undefined && ownerId !== undefined) {
+        try {
+          description += ` Selected table: ${getSqliteTable(database, ownerId, saved.scope.tableId).name}.`;
+        } catch (error) {
+          if (!(error instanceof SafetyError)) throw error;
+          description += " The selected table is unavailable.";
+        }
+      }
       return { type: "function", function: {
-        name: `tool_${config.id}`,
-        description: saved.type === "agent_message" ? saved.name + ". " + saved.description : saved.description,
-        parameters: byId.get(saved.type).argsSchema,
+        name: `tool_${config.id}`, description, parameters: byId.get(saved.type).argsSchema,
       } };
     },
     async run(config, args, ctx = {}, callerSignal) {

@@ -21,6 +21,7 @@ export const uniqueColumns = {
 export const sqliteApprovalTools = new Map([
   ["sqlite_create_table", "sqlite_table_creator"],
   ["sqlite_drop_table", "sqlite_table_dropper"],
+  ["sqlite_change_row", "sqlite_log"],
 ]);
 
 function invalid(message) {

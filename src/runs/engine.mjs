@@ -3,6 +3,7 @@ import { SafetyError } from "../errors.mjs";
 import { hasFileUpdateGrant } from "../safety/file-update-grants.mjs";
 import { applyFileWrite } from "../safety/file-write.mjs";
 import { moveToQuarantine, restoreFromQuarantine } from "../safety/quarantine.mjs";
+import { applySqliteRowProposal } from "../tools/sqlite-rows.mjs";
 import { applySqliteTableProposal, sqliteApprovalTools } from "../tools/sqlite-tables.mjs";
 import { recordTransaction } from "../tools/transaction-ledger.mjs";
 import { assertToolMix, toolCapabilities } from "../tools/registry.mjs";
@@ -393,7 +394,7 @@ export function createRunEngine(database, {
     assertToolMix(agent.tools);
     agent.energy = energySettings(personality?.energy?.(agent) ?? agent.config.energy);
     agent.definitions = agent.tools.map((config) => {
-      const definition = tools.definition(config);
+      const definition = tools.definition(config, agent.owner_id);
       if (config.teammate) {
         const { name, description, task, mode } = config.teammate;
         const specialty = String(description || task || "").slice(0, 300);
@@ -671,7 +672,9 @@ export function createRunEngine(database, {
             if (!config || tools.instance(config).scope.tableId !== proposal.tableId) {
               reject("invalid_approval", "The SQLite tool setup changed after this action was proposed");
             }
-            result.sqlite = applySqliteTableProposal(database, userId, proposal, now);
+            result.sqlite = proposal.kind === "sqlite_change_row"
+              ? applySqliteRowProposal(database, userId, proposal)
+              : applySqliteTableProposal(database, userId, proposal, now);
             recordAudit(database, { userId, runId, action: "sqlite_change", approvalId }, now);
           }
           saveApprovalResult(runId, saved, result, approvalId);

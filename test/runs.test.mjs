@@ -409,6 +409,85 @@ test("table proposals accept typed definitions and reject protected names or SQL
   await assert.rejects(tools.run(creator, { ...managedTable, unique: [["trade_id", "missing"]] }), { code: "invalid_tool" });
 });
 
+test("SQLite Log proposes approved row changes and Reader stays table-scoped", async (t) => {
+  const insert = { operation: "insert", values: [
+    { column: "trade_id", value: "A' ; UPDATE agents" }, { column: "quantity", value: "9007199254740993" },
+  ] };
+  const update = { operation: "update", rowId: 1, values: [{ column: "quantity", value: 10 }] };
+  const remove = { operation: "delete", rowId: 1 };
+  const { engine, db, state, tools } = fixture(t, { type: "sqlite_table_creator", script: ({ messages }) => {
+    if (messages.at(-1).role === "tool") return answer("Finished");
+    const task = messages[1].content;
+    return answer("", [task === "create" ? call(12, managedTable) : call(13, { insert, update, remove }[task])]);
+  } });
+  const create = engine.spawn(1, 10, "create");
+  const { approvals: [schema] } = await state(create.id, "awaiting_approval");
+  engine.decide(1, create.id, schema.id, "approved");
+  await state(create.id, "done");
+  const { id: tableId } = db.prepare("SELECT id FROM agent_sqlite_tables WHERE name='securities'").get();
+  const scope = { tableId };
+  const log = { type: "sqlite_log", name: "Securities Log", permission: "propose", scope };
+  const reader = { type: "sqlite_reader", name: "Securities Reader", permission: "read", scope };
+  const read = (args = {}, userId = 1) => tools.run(reader, args, { userId });
+  db.prepare("INSERT INTO tool_instances VALUES (13,1,?,'Log',?,'propose','now')").run(log.type, JSON.stringify(scope));
+  db.exec("INSERT INTO agent_tools (agent_id,tool_instance_id,owner_id) VALUES (10,13,1)");
+  assert.match(tools.definition({ ...log, id: 13 }, 1).function.description, /Selected table: securities/);
+  await assert.rejects(read({}, 2), { code: "not_found" });
+  await assert.rejects(read({ columns: ["sqlite_schema"] }), { code: "invalid_tool" });
+  await assert.rejects(read(insert), { code: "invalid_tool" });
+  await assert.rejects(tools.run(log, { operation: "update", values: update.values }, { userId: 1 }), { code: "invalid_tool" });
+  await assert.rejects(tools.run(log, { operation: "insert", values: [{ column: "quantity", value: 1 }] }, { userId: 1 }),
+    { code: "invalid_tool" });
+  await assert.rejects(tools.run(log, { operation: "insert", values: [{ column: "__row_id", value: 2 }] }, { userId: 1 }),
+    { code: "invalid_tool" });
+
+  async function propose(task) {
+    const run = engine.spawn(1, 10, task);
+    const { approvals: [pending] } = await state(run.id, "awaiting_approval");
+    return { run, pending };
+  }
+
+  const added = await propose("insert");
+  assert.deepEqual((await read()).rows, []);
+  engine.decide(1, added.run.id, added.pending.id, "approved");
+  await state(added.run.id, "done");
+  const [first] = (await read()).rows;
+  assert.deepEqual({ ...first }, { __row_id: 1, trade_id: "A' ; UPDATE agents", quantity: "9007199254740993" });
+  assert.deepEqual((await tools.run(log, { operation: "select" }, { userId: 1 })).rows, [first]);
+  assert.deepEqual((await read({ filters: [{ column: "quantity", operator: "ge", value: "9007199254740993" }] })).rows, [first]);
+
+  const duplicate = await propose("insert");
+  assert.throws(() => engine.decide(1, duplicate.run.id, duplicate.pending.id, "approved"), { code: "sqlite_conflict" });
+  assert.equal(engine.get(1, duplicate.run.id).approvals[0].status, "pending");
+  engine.decide(1, duplicate.run.id, duplicate.pending.id, "rejected");
+  await state(duplicate.run.id, "done");
+
+  const stale = await propose("update");
+  db.exec("UPDATE securities SET quantity=8 WHERE __row_id=1");
+  assert.throws(() => engine.decide(1, stale.run.id, stale.pending.id, "approved"), { code: "sqlite_conflict" });
+  engine.decide(1, stale.run.id, stale.pending.id, "rejected");
+  await state(stale.run.id, "done");
+
+  const edited = await propose("update");
+  assert.equal(edited.pending.proposal.previous.quantity, 8);
+  assert.deepEqual(edited.pending.proposal.values, { quantity: 10 });
+  engine.decide(1, edited.run.id, edited.pending.id, "approved");
+  await state(edited.run.id, "done");
+  db.exec("INSERT INTO securities(trade_id,quantity) VALUES ('second',15)");
+  const page = await read({ columns: ["trade_id"], orderBy: "quantity", direction: "desc", limit: 1 });
+  assert.deepEqual({ ...page.rows[0] }, { __row_id: 2, trade_id: "second" });
+  assert.equal(page.nextOffset, 1);
+  assert.equal((await read({ orderBy: "quantity", direction: "desc", offset: page.nextOffset })).rows[0].quantity, 10);
+
+  const deletion = await propose("remove");
+  assert.equal((await read()).rows.length, 2);
+  assert.equal(deletion.pending.proposal.previous.quantity, 10);
+  engine.decide(1, deletion.run.id, deletion.pending.id, "approved");
+  await state(deletion.run.id, "done");
+  assert.throws(() => engine.decide(1, deletion.run.id, deletion.pending.id, "approved"), { code: "invalid_approval" });
+  assert.deepEqual((await read()).rows.map(({ trade_id }) => trade_id), ["second"]);
+});
+
 const writerArgs = { path: "reports/snapshot.md", content: "# Daily report\n\nCafé sales were up.\n" };
 
 function writerFixture(t) {
