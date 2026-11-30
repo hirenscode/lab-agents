@@ -5,7 +5,6 @@ import { applyFileWrite } from "../safety/file-write.mjs";
 import { moveToQuarantine, restoreFromQuarantine } from "../safety/quarantine.mjs";
 import { applySqliteRowProposal } from "../tools/sqlite-rows.mjs";
 import { applySqliteTableProposal, sqliteApprovalTools } from "../tools/sqlite-tables.mjs";
-import { recordTransaction } from "../tools/transaction-ledger.mjs";
 import { assertToolMix, toolCapabilities } from "../tools/registry.mjs";
 import { createApprovalInbox } from "./approval-inbox.mjs";
 import { createAgentChat } from "./chat.mjs";
@@ -700,13 +699,6 @@ export function createRunEngine(database, {
           Object.assign(result, applyApprovedFile(runId, agent, approval.proposal, approvalId, {
             allowFutureUpdates: allowFutureUpdates || approval.proposal.allowFutureUpdates === true,
           }));
-        } else if (approval.proposal.kind === "ledger_transaction") {
-          const { proposal } = approval;
-          const config = agent.tools.find((tool) => tool.id === proposal.toolInstanceId && tool.type === "sqlite_ledger");
-          if (!config || tools.instance(config).scope.ledger !== proposal.ledger) {
-            reject("invalid_approval", "The ledger setup changed after this transaction was proposed");
-          }
-          result.recorded = recordTransaction(database, { approvalId, userId, runId, agentId: agent.id, proposal }, now);
         } else if (approval.proposal.kind === "personality" && personality?.applyProposal) {
           const ownMemory = approval.proposal.selfMemory === true && approval.proposal.name === "memory";
           if (!ownMemory && !agent.tools.some((tool) => tool.id === approval.proposal.toolInstanceId && tool.type === "personality_proposal")) {

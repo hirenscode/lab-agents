@@ -285,12 +285,12 @@ test("an agent can save more than eight tools and keep its teammate", async (t) 
   const toolIds = [];
   for (let index = 0; index < 9; index++) {
     const tool = await request("POST", "/api/tools", {
-      type: "sqlite_ledger_reader", name: `Ledger ${index + 1}`, scope: { ledger: `ledger-${index + 1}` }, permission: "read",
+      type: "datetime", name: `Clock ${index + 1}`, scope: {}, permission: "read",
     });
     assert.equal(tool.statusCode, 201, tool.body);
     toolIds.push(tool.json().id);
   }
-  const profile = { name: "Database Administrator", task: "Read the transaction ledgers", teamIds };
+  const profile = { name: "Database Administrator", task: "Use the configured tools", teamIds };
   const created = await request("POST", "/api/agents", { ...profile, toolIds: toolIds.slice(0, 7) });
   assert.equal(created.statusCode, 201, created.body);
   const path = `/api/agents/${created.json().id}`;

@@ -66,7 +66,7 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
             </Status></div>
           <h3>{label}</h3><p>{description}</p>
           {type.setupHint && <small className="muted">{type.setupHint}</small>}
-          <div className="tool-footer"><small>{type.id === "agent_message" ? "One receiving agent" : type.id === "weather" ? "Open-Meteo only" : type.id === "web_search" ? "Brave Search" : type.scopeSchema.properties.tableId ? "One managed SQLite table" : type.scopeSchema.properties.ledger ? "Named local ledger" : config ? group === "Web" ? "Allowed hostnames" : "Allowed folder" : "Static"}</small>
+          <div className="tool-footer"><small>{type.id === "agent_message" ? "One receiving agent" : type.id === "weather" ? "Open-Meteo only" : type.id === "web_search" ? "Brave Search" : type.scopeSchema.properties.tableId ? "One managed SQLite table" : config ? group === "Web" ? "Allowed hostnames" : "Allowed folder" : "Static"}</small>
             <Button disabled={busy || attached} onClick={() => start(type)}>{attached ? "Added" : config ? "Set up" : onUse ? "Add to agent" : "Save setup"}</Button></div>
         </Card>;
       })}</div> : <Card><Empty title="No matching tool types">Try a different search or category.</Empty></Card>}
@@ -101,7 +101,6 @@ function ToolSetup({ type, tool, mounts, recipients, tables, busy, onSubmit, onC
     const data = new FormData(event.currentTarget);
     const updated = { ...initialScope };
     if (properties.mountId) updated.folder = data.get("folder");
-    if (properties.ledger) updated.ledger = data.get("ledger");
     if (properties.allowedDomains) updated.allowedDomains = data.get("domains").split(/[\n,]+/).map((item) => item.trim()).filter(Boolean);
     onSubmit(name, updated);
   }
@@ -133,10 +132,6 @@ function ToolSetup({ type, tool, mounts, recipients, tables, busy, onSubmit, onC
           options={tables.map(({ id, name }) => ({ value: id, label: name }))} /></Field>
         {!tables.length && <Notice>Approve a table creation before setting up this tool.</Notice>}
       </>}
-      {properties.ledger && <Field label="Ledger name" hint="Use the same name on the writer and reader to access the same ledger.">
-        <Input name="ledger" required maxLength={48} pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)*"
-          defaultValue={scope.ledger ?? ""} placeholder="household" />
-      </Field>}
       {properties.allowedDomains && <Field label="Allowed hostnames" hint="Enter one exact hostname per line.">
         <TextArea name="domains" rows="4" required defaultValue={scope.allowedDomains?.join("\n")} placeholder="example.com" />
       </Field>}

@@ -93,6 +93,43 @@ test("upgrading to Agent Aware preserves existing triggers, runs, events and app
   }
 });
 
+test("retiring the old ledger setups closes pending writes and preserves history and other tools", (t) => {
+  const path = join(makeDataDir(t), "legacy.sqlite");
+  const prior = openDatabase(path);
+  prior.exec(`
+    DELETE FROM schema_version WHERE version>=14;
+    INSERT INTO users (id,dsm_username,role,created_at) VALUES (1,'owner','user','now');
+    INSERT INTO agents (id,owner_id,name,created_at) VALUES (1,1,'Bookkeeper','now');
+    INSERT INTO tool_instances (id,owner_id,type,name,scope_json,permission,created_at) VALUES
+      (1,1,'sqlite_ledger','Old writer','{"ledger":"securities"}','propose','now'),
+      (2,1,'sqlite_ledger_reader','Old reader','{"ledger":"securities"}','read','now'),
+      (3,1,'sqlite_table_creator','Creator','{}','propose','now');
+    INSERT INTO agent_tools (agent_id,tool_instance_id,owner_id) VALUES (1,1,1),(1,2,1),(1,3,1);
+    INSERT INTO runs (id,agent_id,owner_id,state,resume_json) VALUES
+      (1,1,1,'awaiting_approval','{"approvalId":1}'),(2,1,1,'done','{}'),
+      (3,1,1,'awaiting_approval','{"approvalId":3}');
+    INSERT INTO approvals (id,run_id,status,proposal_json) VALUES
+      (1,1,'pending','{"kind":"ledger_transaction"}'),(2,2,'approved','{"kind":"ledger_transaction"}'),
+      (3,3,'pending','{"kind":"sqlite_create_table"}');
+  `);
+  prior.close();
+
+  const next = openDatabase(path);
+  try {
+    assert.deepEqual(next.prepare("SELECT id FROM tool_instances").all().map(({ id }) => id), [3]);
+    assert.deepEqual(next.prepare("SELECT tool_instance_id FROM agent_tools").all().map(({ tool_instance_id }) => tool_instance_id), [3]);
+    assert.deepEqual(next.prepare("SELECT state FROM runs ORDER BY id").all().map(({ state }) => state),
+      ["failed", "done", "awaiting_approval"]);
+    assert.match(next.prepare("SELECT error FROM runs WHERE id=1").get().error, /legacy SQLite ledger tool was retired/);
+    assert.equal(next.prepare("SELECT kind FROM run_events WHERE run_id=1").get().kind, "failed");
+    assert.deepEqual(next.prepare("SELECT status FROM approvals ORDER BY id").all().map(({ status }) => status),
+      ["rejected", "approved", "pending"]);
+    assert.deepEqual(next.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    next.close();
+  }
+});
+
 test("database rejects agent tools and runs assigned to a different owner", () => {
   const database = openDatabase(":memory:");
   try {

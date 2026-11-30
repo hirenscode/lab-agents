@@ -28,7 +28,7 @@ function fixture(t, { type, scope, script, energy, toolOverride, now, memory = f
     const fileChange = type === "file_mover" || type === "file_writer";
     db.prepare("INSERT INTO tool_instances(id,owner_id,type,name,scope_json,permission,created_at) VALUES(12,1,?,'Tool',?,?,'now')")
       .run(type, JSON.stringify(scope ?? (fileChange ? { mountId: "files" } : {})),
-        fileChange || ["sqlite_ledger", "sqlite_table_creator"].includes(type) ? "propose" : "read");
+        fileChange || type === "sqlite_table_creator" ? "propose" : "read");
     db.exec("INSERT INTO agent_tools(agent_id,tool_instance_id,owner_id) VALUES(10,12,1)");
   }
   const pathGuard = createPathGuard([{ id: "files", directory: folder, mode: "write" }]);
@@ -263,81 +263,6 @@ test("web search results mark a run as web-derived and emit a search attribution
   assert.deepEqual(provenance, [false, true]);
   assert.equal(engine.events(1, id).filter(({ kind }) => kind === "web_search_data").length, 2);
   assert.match(observed[1].at(-1).content, /https:\/\/example\.com\/releases/);
-});
-
-const transaction = { occurredOn: "2026-11-29", amountMinor: -2450, currency: "usd",
-  description: "O'Reilly groceries", category: " groceries ", reference: "Receipt 42" };
-const ledgerReader = (ledger = "household") => ({ type: "sqlite_ledger_reader", permission: "read",
-  name: "Read ledger", scope: { ledger } });
-
-test("SQLite transactions wait for approval and retries record each entry only once", async (t) => {
-  const { engine, db, state, tools, observed } = fixture(t, {
-    type: "sqlite_ledger", scope: { ledger: "Household" },
-    script: ({ messages }) => messages.at(-1).role === "tool"
-      ? answer("Finished") : answer("", [call(12, transaction)]),
-  });
-  const request = engine.sendChat(1, 10, "Record the groceries");
-  const { approvals: [pending] } = await state(request.id, "awaiting_approval");
-  assert.equal(engine.approvalInbox(1).pending[0].id, pending.id);
-  assert.deepEqual(pending.proposal, { kind: "ledger_transaction", ledger: "household", toolInstanceId: 12,
-    transaction: { ...transaction, currency: "USD", category: "groceries" } });
-  const read = (userId = 1, filters = {}, ledger) => tools.run(ledgerReader(ledger), filters, { userId });
-  assert.deepEqual((await read()).transactions, []);
-  assert.throws(() => engine.decide(2, request.id, pending.id, "approved"), { code: "not_found" });
-  assert.throws(() => engine.decide(1, request.id, pending.id, "approved", true), { code: "invalid_approval" });
-
-  db.exec(`CREATE TRIGGER fail_ledger_audit BEFORE INSERT ON audit_log WHEN NEW.action='ledger_transaction'
-    BEGIN SELECT RAISE(ABORT, 'simulated audit failure'); END`);
-  assert.throws(() => engine.decide(1, request.id, pending.id, "approved"), /simulated audit failure/);
-  assert.deepEqual((await read()).transactions, []);
-  db.exec("DROP TRIGGER fail_ledger_audit");
-
-  db.exec(`CREATE TRIGGER fail_ledger_resume BEFORE UPDATE OF resume_json ON runs
-    WHEN json_extract(OLD.resume_json,'$.approvalId') IS NOT NULL AND json_extract(NEW.resume_json,'$.approvalId') IS NULL
-    BEGIN SELECT RAISE(ABORT, 'simulated checkpoint failure'); END`);
-  assert.throws(() => engine.decide(1, request.id, pending.id, "approved"), /simulated checkpoint failure/);
-  const [recorded] = (await read()).transactions;
-  assert.deepEqual({ ...recorded }, { id: recorded.id, ...transaction, currency: "USD", category: "groceries" });
-  db.exec("DROP TRIGGER fail_ledger_resume");
-  engine.decide(1, request.id, pending.id, "approved");
-  await state(request.id, "done");
-  assert.deepEqual(JSON.parse(observed.at(-1).at(-1).content), { decision: "approved", recorded: { id: recorded.id, ledger: "household" } });
-  assert.equal(db.prepare("SELECT count(*) AS total FROM audit_log WHERE action='ledger_transaction'").get().total, 1);
-  assert.deepEqual((await read()).transactions, [recorded]);
-  assert.deepEqual((await read(2)).transactions, []);
-  assert.deepEqual((await read(1, {}, "another-ledger")).transactions, []);
-  assert.deepEqual((await read(1, { through: "2026-11-28" })).transactions, []);
-  assert.deepEqual((await read(1, { from: "2026-11-29", through: "2026-11-29" })).transactions, [recorded]);
-
-  const second = engine.sendChat(1, 10, "Record another purchase");
-  const { approvals: [another] } = await state(second.id, "awaiting_approval");
-  engine.decide(1, second.id, another.id, "approved");
-  await state(second.id, "done");
-  const page = await read(1, { limit: 1 });
-  assert.equal(page.transactions.length, 1);
-  assert.equal(page.nextBeforeId, page.transactions[0].id);
-  assert.deepEqual((await read(1, { beforeId: page.nextBeforeId })).transactions, [recorded]);
-
-  const rejected = engine.sendChat(1, 10, "Propose a third transaction");
-  const { approvals: [denied] } = await state(rejected.id, "awaiting_approval");
-  engine.decide(1, rejected.id, denied.id, "rejected");
-  await state(rejected.id, "done");
-  assert.equal(db.prepare("SELECT count(*) AS total FROM ledger_transactions").get().total, 2);
-});
-
-test("SQLite ledger validates transaction fields, filters, and scope", async (t) => {
-  const { tools } = fixture(t);
-  const writer = { type: "sqlite_ledger", permission: "propose", name: "Write", scope: { ledger: "household" } };
-  assert.throws(() => tools.instance({ ...writer, scope: { ledger: "../household" } }), { code: "invalid_tool" });
-  for (const args of [
-    { ...transaction, occurredOn: "2026-02-30" }, { ...transaction, amountMinor: 24.5 },
-    { ...transaction, amountMinor: 0 }, { ...transaction, currency: "U-D" }, { ...transaction, description: " " },
-    { ...transaction, sql: "DROP TABLE ledger_transactions" },
-  ]) {
-    await assert.rejects(tools.run(writer, args), { code: "invalid_tool" });
-  }
-  await assert.rejects(tools.run(ledgerReader(), { from: "2026-11-29", through: "2026-11-28" }, { userId: 1 }),
-    { code: "invalid_tool" });
 });
 
 const managedTable = { name: "securities", columns: [
