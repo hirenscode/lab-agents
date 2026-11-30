@@ -198,6 +198,39 @@ test("API isolates tools, agents, runs and kills, and checks CSRF on all mutatio
   assert.equal((await app.inject({ method: "POST", url: "/api/brains", headers: other, payload: {} })).statusCode, 403);
 });
 
+test("owners can delete unused tool setups or setups used only by archived agents", async (t) => {
+  const { app } = appFixture(t, await fakeDsm(t));
+  const owner = await login(app, "owner");
+  const other = await login(app, "other");
+  const request = (method, url, payload, headers = owner) => app.inject({ method, url, headers, payload });
+  const clock = { type: "datetime", name: "Delete fixture", scope: {}, permission: "read" };
+  const createSetup = async () => {
+    const made = await request("POST", "/api/tools", clock);
+    assert.equal(made.statusCode, 201, made.body);
+    return made.json().id;
+  };
+  const toolId = await createSetup();
+  const toolPath = `/api/tools/${toolId}`;
+  const created = await request("POST", "/api/agents", { ...agent, toolIds: [toolId] });
+  assert.equal(created.statusCode, 201, created.body);
+  const agentPath = `/api/agents/${created.json().id}`;
+
+  assert.equal((await request("DELETE", toolPath, undefined, other)).statusCode, 404);
+  assert.equal((await request("DELETE", toolPath, undefined, { cookie: owner.cookie })).statusCode, 403);
+  const inUse = await request("DELETE", toolPath);
+  assert.equal(inUse.statusCode, 409, inUse.body);
+  assert.equal(inUse.json().code, "in_use");
+  assert.equal((await request("PUT", agentPath, { ...agent, toolIds: [] })).statusCode, 200);
+  assert.equal((await request("DELETE", toolPath)).statusCode, 204);
+  assert.equal((await request("DELETE", toolPath)).statusCode, 404);
+
+  const archivedToolId = await createSetup();
+  assert.equal((await request("PUT", agentPath, { ...agent, toolIds: [archivedToolId] })).statusCode, 200);
+  assert.equal((await request("DELETE", agentPath)).statusCode, 204);
+  assert.equal((await request("DELETE", `/api/tools/${archivedToolId}`)).statusCode, 204);
+  assert.deepEqual((await request("GET", "/api/tools")).json(), []);
+});
+
 test("Agent Message tool setup requires a receiving agent owned by the signed-in user", async (t) => {
   const { app } = appFixture(t, await fakeDsm(t));
   const owner = await login(app, "owner");

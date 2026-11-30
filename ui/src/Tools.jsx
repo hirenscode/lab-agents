@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Icon, Input, TextArea } from "@hirenscode/hexagon-ui";
-import { Button, Card, Choice, Empty, ErrorText, Field, Heading, Status, Notice } from "./common.jsx";
+import { Button, Card, Choice, ConfirmDialog, Empty, ErrorText, Field, Heading, Link, Status, Notice } from "./common.jsx";
 import { agentAwareTrigger, typeInfo } from "./model.mjs";
 
 function typeLabel(id) {
@@ -12,7 +12,9 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
   const [category, setCategory] = useState("All");
   const [setup, setSetup] = useState(edit ? { type: data.types.find(({ id }) => id === edit.type), tool: edit } : null);
   const [error, setError] = useState("");
+  const [deleting, setDeleting] = useState(null);
   const [busy, setBusy] = useState(false);
+  const agentsUsingSetup = deleting ? data.agents.filter(({ tools }) => tools.some(({ id }) => id === deleting.id)) : [];
   const recipients = data.agents.filter(({ id }) => id !== sourceAgentId && agentAwareTrigger(data.triggers[id])?.enabled);
   const types = data.types.filter(({ id }) => {
     const [name, group, description] = typeLabel(id);
@@ -33,6 +35,16 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
       setSetup(null);
       onUse?.(savedTool);
     } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  }
+  async function deleteSetup() {
+    setBusy(true);
+    setError("");
+    setDeleting(null);
+    try {
+      await api(`/tools/${deleting.id}`, { method: "DELETE" });
+      await refresh();
+    } catch (error) { setError(error.message); }
     finally { setBusy(false); }
   }
   async function start(type) {
@@ -79,10 +91,18 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
             {tool.scope.tableId !== undefined && <small className="muted">{data.sqliteTables.find(({ id }) => id === tool.scope.tableId)?.name ?? "Table unavailable"}</small>}</div>
             <div className="actions">
               <Button onClick={() => setSetup({ type: data.types.find(({ id }) => id === tool.type), tool })}>Edit limits</Button>
-              {onUse && <Button disabled={attached} variant="primary" onClick={() => onUse(tool)}>{attached ? "Added" : "Add to agent"}</Button>}
+              {onUse ? <Button disabled={attached} variant="primary" onClick={() => onUse(tool)}>{attached ? "Added" : "Add to agent"}</Button>
+                : <Button variant="danger" disabled={busy} onClick={() => setDeleting(tool)}>Delete setup</Button>}
             </div></div>;
         })}</Card>}
     </>}
+    {deleting && <ConfirmDialog title={`Delete ${deleting.name}?`} confirmation="Delete setup"
+      onConfirm={agentsUsingSetup.length ? undefined : deleteSetup} onClose={() => setDeleting(null)}>
+      {agentsUsingSetup.length > 0 && <>
+        <p>Remove this setup from these agents before deleting it.</p>
+        <ul>{agentsUsingSetup.map(({ id, name }) => <li key={id}><Link href={`#agents/${id}/edit`}>{name}</Link></li>)}</ul>
+      </>}
+    </ConfirmDialog>}
   </section>;
 }
 

@@ -100,7 +100,9 @@ export function ConfirmDialog({ title, children, confirmation, onConfirm, onClos
     aria-label={title} showCloseButton={false} closeOnOverlayClick={false} onClose={onClose}
     onKeyDown={(event) => {
       if (event.key !== "Tab") return;
-      const [first, last] = event.currentTarget.querySelectorAll("button");
+      const focusable = event.currentTarget.querySelectorAll("a[href], button:not([disabled])");
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
       if ((event.shiftKey && event.target === first) || (!event.shiftKey && event.target === last)) {
         event.preventDefault();
         (event.shiftKey ? last : first).focus();
@@ -108,7 +110,7 @@ export function ConfirmDialog({ title, children, confirmation, onConfirm, onClos
     }}
     footer={<div className="actions end">
       <Button autoFocus onClick={onClose}>Cancel</Button>
-      <Button variant="danger" onClick={onConfirm}>{confirmation}</Button>
+      {onConfirm && <Button variant="danger" onClick={onConfirm}>{confirmation}</Button>}
     </div>}>
     {children}
   </Modal>;

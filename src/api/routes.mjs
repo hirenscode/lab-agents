@@ -94,11 +94,21 @@ export function installApi(app, services, config, now) {
     });
     route("DELETE", "/tools/:id", (req, reply, { database, user }) => {
       const id = identifier(req.params.id);
-      ownedTool(database, user.id, id);
-      if (database.prepare("SELECT 1 FROM agent_tools WHERE tool_instance_id=? LIMIT 1").get(id)) {
-        throw new SafetyError("in_use", "Remove the tool from its agents first");
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        ownedTool(database, user.id, id);
+        const attached = database.prepare(`
+          SELECT 1 FROM agent_tools t JOIN agents a ON a.id=t.agent_id AND a.owner_id=t.owner_id
+          WHERE t.tool_instance_id=? AND t.owner_id=? AND a.archived_at IS NULL LIMIT 1
+        `).get(id, user.id);
+        if (attached) throw new SafetyError("in_use", "Remove this setup from its active agents first");
+        database.prepare("DELETE FROM agent_tools WHERE tool_instance_id=? AND owner_id=?").run(id, user.id);
+        database.prepare("DELETE FROM tool_instances WHERE id=? AND owner_id=?").run(id, user.id);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
       }
-      database.prepare("DELETE FROM tool_instances WHERE id=? AND owner_id=?").run(id, user.id);
       return reply.code(204).send();
     });
 
