@@ -30,6 +30,7 @@ export function recordAudit(database, event, now = () => new Date()) {
     case "file_write":
     case "file_update":
     case "ledger_transaction":
+    case "investment_trade":
       detail.approvalId = id(event.approvalId);
       break;
     case "kill":

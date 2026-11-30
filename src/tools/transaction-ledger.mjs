@@ -33,7 +33,7 @@ export function normalizeLedgerName(value) {
   return name;
 }
 
-function validateDate(value) {
+export function validateDate(value) {
   const time = Date.parse(value + "T00:00:00.000Z");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== value) {
     invalid("Use a valid transaction date in YYYY-MM-DD format");

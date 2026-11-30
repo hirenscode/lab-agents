@@ -28,7 +28,7 @@ function fixture(t, { type, scope, script, energy, toolOverride, now, memory = f
     const fileChange = type === "file_mover" || type === "file_writer";
     db.prepare("INSERT INTO tool_instances(id,owner_id,type,name,scope_json,permission,created_at) VALUES(12,1,?,'Tool',?,?,'now')")
       .run(type, JSON.stringify(scope ?? (fileChange ? { mountId: "files" } : {})),
-        fileChange || type === "sqlite_ledger" ? "propose" : "read");
+        fileChange || ["sqlite_ledger", "sqlite_trade_writer"].includes(type) ? "propose" : "read");
     db.exec("INSERT INTO agent_tools(agent_id,tool_instance_id,owner_id) VALUES(10,12,1)");
   }
   const pathGuard = createPathGuard([{ id: "files", directory: folder, mode: "write" }]);
@@ -337,6 +337,101 @@ test("SQLite ledger validates transaction fields, filters, and scope", async (t)
     await assert.rejects(tools.run(writer, args), { code: "invalid_tool" });
   }
   await assert.rejects(tools.run(ledgerReader(), { from: "2026-11-29", through: "2026-11-28" }, { userId: 1 }),
+    { code: "invalid_tool" });
+});
+
+const btcTrade = {
+  tradedAt: "2018-07-30 17:38:12", tradeId: "47652696", platform: "Coinbase Pro", assetClass: "crypto",
+  instrument: "btc", currency: "usd", side: "BUY", quantity: "0.25000000", unitPrice: "8000", fee: "0", totalAmount: "2000",
+};
+const stockTrade = {
+  ...btcTrade, tradedAt: "2025-03-07 09:01:02", platform: "Fixture Broker", assetClass: "stock",
+  instrument: "NVDA", currency: "EUR", side: "SELL", quantity: "12", unitPrice: "103.45678901",
+  fee: "0.05", feeCurrency: "USD", totalAmount: "1241.48146812",
+};
+const commodityTrade = {
+  tradedAt: "2020-02-29 00:00:00", platform: "Fixture Broker", assetClass: "commodity",
+  instrument: "XAU", currency: "GBP", side: "BUY", quantity: "0.00000001", unitPrice: "90071992.54740993",
+  fee: "0.00000001", totalAmount: "0.90071993",
+};
+const tradeReader = (ledger = "securities") => ({ type: "sqlite_trade_reader", name: "Read trades",
+  permission: "read", scope: { ledger } });
+
+test("investment trade approvals preserve exact fields, read across asset classes, and prevent duplicate inserts", async (t) => {
+  const { engine, db, state, tools, observed } = fixture(t, {
+    type: "sqlite_trade_writer", scope: { ledger: "Securities" },
+    script({ messages }) {
+      if (messages.at(-1).role === "tool") return answer("Finished.");
+      const trade = [btcTrade, stockTrade, commodityTrade][Number(messages[1].content)];
+      return answer("", [call(12, trade)]);
+    },
+  });
+  const read = (args = {}, userId = 1, ledger) => tools.run(tradeReader(ledger), args, { userId });
+  const first = engine.spawn(1, 10, "0");
+  const { approvals: [btc] } = await state(first.id, "awaiting_approval");
+  assert.deepEqual(btc.proposal, { kind: "investment_trade", ledger: "securities", toolInstanceId: 12,
+    trade: { ...btcTrade, instrument: "BTC", currency: "USD", quantity: "0.25", feeCurrency: "USD" } });
+  assert.deepEqual((await read()).trades, []);
+  assert.throws(() => engine.decide(2, first.id, btc.id, "approved"), { code: "not_found" });
+
+  db.exec(`CREATE TRIGGER fail_trade_resume BEFORE UPDATE OF resume_json ON runs
+    WHEN json_extract(OLD.resume_json,'$.approvalId') IS NOT NULL AND json_extract(NEW.resume_json,'$.approvalId') IS NULL
+    BEGIN SELECT RAISE(ABORT, 'simulated checkpoint failure'); END`);
+  assert.throws(() => engine.decide(1, first.id, btc.id, "approved"), /simulated checkpoint failure/);
+  db.exec("DROP TRIGGER fail_trade_resume");
+  engine.decide(1, first.id, btc.id, "approved");
+  await state(first.id, "done");
+  assert.equal(db.prepare("SELECT count(*) AS count FROM investment_trades WHERE approval_id=?").get(btc.id).count, 1);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM audit_log WHERE action='investment_trade'").get().count, 1);
+
+  for (const [index, decision] of [[1, "rejected"], [1, "approved"], [2, "approved"]]) {
+    const run = engine.spawn(1, 10, String(index));
+    const { approvals: [proposal] } = await state(run.id, "awaiting_approval");
+    engine.decide(1, run.id, proposal.id, decision);
+    await state(run.id, "done");
+  }
+
+  const trades = (await read()).trades;
+  assert.deepEqual(trades.map(({ instrument }) => instrument), ["NVDA", "XAU", "BTC"]);
+  assert.deepEqual(trades.map(({ quantity, unitPrice, fee, feeCurrency, totalAmount, currency }) =>
+    [quantity, unitPrice, fee, feeCurrency, totalAmount, currency]), [
+    ["12", "103.45678901", "0.05", "USD", "1241.48146812", "EUR"],
+    ["0.00000001", "90071992.54740993", "0.00000001", "GBP", "0.90071993", "GBP"],
+    ["0.25", "8000", "0", "USD", "2000", "USD"],
+  ]);
+  assert.deepEqual((await read({ from: "2020-02-29", through: "2020-02-29" })).trades, [trades[1]]);
+  assert.deepEqual((await read({ assetClass: "stock", instrument: "nvda", currency: "eur" })).trades, [trades[0]]);
+  assert.deepEqual((await read({ tradeId: "47652696", instrument: "BTC" })).trades, [trades[2]]);
+  assert.deepEqual((await read({}, 2)).trades, []);
+  assert.deepEqual((await read({}, 1, "another-ledger")).trades, []);
+  await assert.rejects(read({ beforeId: trades[0].id }, 2), { code: "invalid_tool" });
+  const page = await read({ limit: 1 });
+  assert.equal(page.nextBeforeId, trades[0].id);
+  assert.deepEqual((await read({ beforeId: page.nextBeforeId })).trades, trades.slice(1));
+  const scaled = db.prepare("SELECT unit_price_scaled AS value FROM investment_trades WHERE instrument='XAU'");
+  scaled.setReadBigInts(true);
+  assert.equal(scaled.get().value, 9007199254740993n);
+
+  const duplicate = engine.spawn(1, 10, "0");
+  await state(duplicate.id, "done");
+  assert.deepEqual(engine.get(1, duplicate.id).approvals, []);
+  assert.deepEqual(JSON.parse(observed.at(-1).at(-1).content),
+    { duplicate: true, tradeId: btcTrade.tradeId, existingId: trades[2].id, ledger: "securities" });
+});
+
+test("the trade writer rejects malformed dates, fields and amounts without guessing", async (t) => {
+  const { tools } = fixture(t);
+  const writer = { type: "sqlite_trade_writer", permission: "propose", name: "Write", scope: { ledger: "securities" } };
+  for (const change of [
+    { tradedAt: "2019-02-29 17:38:12" }, { tradedAt: "2018-07-30 24:00:00" },
+    { quantity: "0" }, { quantity: "0.000000001" }, { quantity: 0.25 },
+    { unitPrice: "0" }, { unitPrice: "92233720368.54775808" }, { totalAmount: "2e3" },
+    { fee: "-0.01" }, { fee: undefined }, { currency: "U-D" }, { side: "CONVERT" },
+    { tradeId: " " }, { platform: "Broker\nOther" }, { instrument: "BTC quote" },
+  ]) {
+    await assert.rejects(tools.run(writer, { ...btcTrade, ...change }, { userId: 1 }), { code: "invalid_tool" });
+  }
+  await assert.rejects(tools.run(tradeReader(), { from: "2026-01-01", through: "2025-12-31" }, { userId: 1 }),
     { code: "invalid_tool" });
 });
 

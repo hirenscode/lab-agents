@@ -18,6 +18,25 @@ function LedgerPreview({ ledger, transaction }) {
   </>;
 }
 
+function TradePreview({ ledger, trade }) {
+  const { tradedAt, tradeId, platform, assetClass, instrument, currency, side, quantity, unitPrice, fee, feeCurrency, totalAmount } = trade;
+  return <>
+    <p>Record an investment trade in <strong>{ledger}</strong>.</p>
+    <dl className="ledger-preview">
+      <dt>Trade date and time</dt><dd><time dateTime={tradedAt.replace(" ", "T")}>{tradedAt}</time></dd>
+      {tradeId && <><dt>Trade ID</dt><dd>{tradeId}</dd></>}
+      <dt>Platform</dt><dd>{platform}</dd>
+      <dt>Asset class</dt><dd>{assetClass}</dd>
+      <dt>Instrument</dt><dd>{instrument}</dd>
+      <dt>Side</dt><dd>{side}</dd>
+      <dt>Quantity</dt><dd>{quantity}</dd>
+      <dt>Unit price</dt><dd>{unitPrice} {currency}</dd>
+      <dt>Fee</dt><dd>{fee} {feeCurrency}</dd>
+      <dt>Reported total</dt><dd>{totalAmount} {currency}</dd>
+    </dl>
+  </>;
+}
+
 export function ApprovalCard({ approval, runId, agentName, pending, busy, update, compact = false }) {
   const [allowFutureUpdates, setAllowFutureUpdates] = useState(false);
   const { proposal } = approval;
@@ -25,8 +44,9 @@ export function ApprovalCard({ approval, runId, agentName, pending, busy, update
   const fileMove = proposal.kind === "quarantine";
   const fileWrite = proposal.kind === "file_write";
   const ledgerEntry = proposal.kind === "ledger_transaction";
+  const tradeEntry = proposal.kind === "investment_trade";
   const newDecision = pending && approval.status === "pending";
-  const preview = !fileMove && !ledgerEntry && <>
+  const preview = !fileMove && !ledgerEntry && !tradeEntry && <>
     {proposal.previous && <Details title="Previous text"><pre className="proposal-text">{proposal.previous.content}</pre></Details>}
     <pre className="proposal-text">{proposal.content}</pre>
   </>;
@@ -38,7 +58,8 @@ export function ApprovalCard({ approval, runId, agentName, pending, busy, update
       </Status>
     </div>
     {agentName && <p className="muted"><Link href={`#runs/${runId}`}>{agentName} · Run #{runId}</Link></p>}
-    {ledgerEntry ? <LedgerPreview ledger={proposal.ledger} transaction={proposal.transaction} /> : fileMove ? <><p>Move <strong>{proposal.path}</strong> to quarantine.</p>
+    {tradeEntry ? <TradePreview ledger={proposal.ledger} trade={proposal.trade} />
+      : ledgerEntry ? <LedgerPreview ledger={proposal.ledger} transaction={proposal.transaction} /> : fileMove ? <><p>Move <strong>{proposal.path}</strong> to quarantine.</p>
       {proposal.keep && <p className="muted">Keep {proposal.keep.path}</p>}</> : fileWrite
       ? <p>{proposal.previous ? "Update" : "Create"} <strong>{[proposal.scope.mountId, proposal.scope.folder, proposal.path].filter(Boolean).join("/")}</strong>.</p>
       : <p>{["memory", "learning"].includes(proposal.name) ? "Add to" : "Update"} <strong>{proposal.name}.md</strong>{proposal.source === "web" && " from web reference data"}.</p>}

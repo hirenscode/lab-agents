@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { MigrationError, StorageError } from "../errors.mjs";
 
+const cashLedgerSchema = new URL("./migrations/012-transaction-ledger.sql", import.meta.url);
 const migrations = [
   new URL("./migrations/001-initial.sql", import.meta.url),
   new URL("./migrations/002-run-checkpoints.sql", import.meta.url),
@@ -14,7 +15,9 @@ const migrations = [
   new URL("./migrations/009-agent-message-history.sql", import.meta.url),
   new URL("./migrations/010-agent-written-files.sql", import.meta.url),
   new URL("./migrations/011-file-update-grants.sql", import.meta.url),
-  new URL("./migrations/012-transaction-ledger.sql", import.meta.url),
+  cashLedgerSchema,
+  // Restore the cash ledger schema on installations where the table was manually removed.
+  [cashLedgerSchema, new URL("./migrations/013-investment-trades.sql", import.meta.url)],
 ];
 export const SCHEMA_VERSION = migrations.length;
 
@@ -41,7 +44,7 @@ function migrate(database, now) {
 
       const record = database.prepare("INSERT INTO schema_version (version, applied_at) VALUES (?, ?)");
       for (let index = applied.length; index < migrations.length; index++) {
-        database.exec(readFileSync(migrations[index], "utf8"));
+        for (const file of [migrations[index]].flat()) database.exec(readFileSync(file, "utf8"));
         record.run(index + 1, now().toISOString());
       }
       if (applied.length < migrations.length && database.prepare("PRAGMA foreign_key_check").get()) {
