@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS ledger_transactions (
+CREATE TABLE ledger_transactions (
   id INTEGER PRIMARY KEY,
   owner_id INTEGER NOT NULL,
   agent_id INTEGER NOT NULL,
@@ -14,4 +14,4 @@ CREATE TABLE IF NOT EXISTS ledger_transactions (
   FOREIGN KEY (agent_id, owner_id) REFERENCES agents(id, owner_id)
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS ledger_transactions_owner_ledger ON ledger_transactions(owner_id, ledger, id DESC);
+CREATE INDEX ledger_transactions_owner_ledger ON ledger_transactions(owner_id, ledger, id DESC);

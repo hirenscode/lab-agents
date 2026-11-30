@@ -31,7 +31,7 @@ test("migration creates the data layout and survives restart without reapplying"
   const database = openDatabase(path, clock.now);
   try {
     assert.deepEqual(tables(database), [
-      "agent_chat_turns", "agent_message_workflows", "agent_messages", "agent_skills", "agent_tools", "agent_written_files", "agents", "approvals", "audit_log", "brains", "duplicate_hashes", "file_update_grants", "investment_trades", "ledger_transactions", "local_admins", "run_events",
+      "agent_chat_turns", "agent_message_workflows", "agent_messages", "agent_skills", "agent_tools", "agent_written_files", "agents", "approvals", "audit_log", "brains", "duplicate_hashes", "file_update_grants", "ledger_transactions", "local_admins", "run_events",
       "runs", "schema_version", "sessions", "skills", "tool_instances", "triggers", "users",
     ]);
     database.prepare("INSERT INTO users (dsm_username, role, created_at) VALUES (?, ?, ?)")
@@ -50,42 +50,6 @@ test("migration creates the data layout and survives restart without reapplying"
     assert.equal(reopened.prepare("SELECT dsm_username FROM users").get().dsm_username, "owner");
   } finally {
     reopened.close();
-  }
-});
-
-test("the trade migration preserves cash rows and repairs a previously dropped cash ledger table", (t) => {
-  const path = join(makeDataDir(t), "ledger.sqlite");
-  function markVersion12(database) {
-    database.exec("DROP VIEW investment_trade_details; DROP TABLE investment_trades; DELETE FROM schema_version WHERE version=13");
-  }
-
-  const prior = openDatabase(path);
-  markVersion12(prior);
-  prior.exec(`
-    INSERT INTO users (id,dsm_username,role,created_at) VALUES (1,'owner','user','now');
-    INSERT INTO agents (id,owner_id,name,created_at) VALUES (1,1,'Bookkeeper','now');
-    INSERT INTO runs (id,agent_id,owner_id) VALUES (1,1,1);
-    INSERT INTO approvals (id,run_id,proposal_json) VALUES (1,1,'{}');
-    INSERT INTO ledger_transactions (owner_id,agent_id,approval_id,ledger,occurred_on,amount_minor,currency,
-      description,category,reference,recorded_at) VALUES (1,1,1,'household','2026-11-29',25,'USD','Fixture','','','now');
-  `);
-  prior.close();
-
-  const upgraded = openDatabase(path);
-  assert.equal(upgraded.prepare("SELECT amount_minor FROM ledger_transactions").get().amount_minor, 25);
-  assert.deepEqual(upgraded.prepare("SELECT * FROM investment_trade_details").all(), []);
-  markVersion12(upgraded);
-  upgraded.exec("DROP TABLE ledger_transactions");
-  upgraded.close();
-
-  const repaired = openDatabase(path);
-  try {
-    assert.deepEqual(repaired.prepare("SELECT * FROM ledger_transactions").all(), []);
-    assert.deepEqual(repaired.prepare("SELECT * FROM investment_trade_details").all(), []);
-    assert.equal(repaired.prepare("SELECT run_id FROM approvals WHERE id=1").get().run_id, 1);
-    assert.deepEqual(repaired.prepare("PRAGMA foreign_key_check").all(), []);
-  } finally {
-    repaired.close();
   }
 });
 

@@ -42,7 +42,6 @@ sudo chown YOUR_NAS_USER /volume1/docker/lab-agents
 - Weather is available in the Tools library. See [the Weather tool guide](docs/weather.md).
 - [Web Search](docs/web-search.md) finds public pages and uses a server-side Brave Search API key.
 - [SQLite Transaction Log](docs/transaction-ledger.md) records approved entries in named local ledgers that agents can query with a separate reader.
-- [SQLite investment trades](docs/investment-trades.md) records structured trades in multiple quote currencies and supports direct read-only SQL.
 - [File Writer](docs/file-writer.md) creates text files in a configured share with your approval. Review requests in Chat or Inbox and optionally allow future updates to a specific file.
 - Agents can ask questions and delegate tasks using [Agent Aware](docs/agent-aware.md).
 - Chat with a reusable [Executive Assistant](docs/executive-assistant.md) and delegate to its team.

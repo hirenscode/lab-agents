@@ -13,8 +13,6 @@ export const typeInfo = {
   file_writer: ["File Writer", "Files", "Creates text files with approval. You can allow future updates to individual files the agent created."],
   sqlite_ledger: ["SQLite Transaction Log", "Data", "Proposes a structured entry in a named local ledger for approval."],
   sqlite_ledger_reader: ["SQLite Ledger Reader", "Data", "Looks up approved entries in a named local ledger."],
-  sqlite_trade_writer: ["Investment Trade Writer", "Data", "Proposes a structured crypto, stock, or commodity trade for approval."],
-  sqlite_trade_reader: ["Investment Trade Reader", "Data", "Looks up approved trades by date, instrument, currency, or trade ID."],
   portfolio_close: ["Portfolio P/L", "Files", "Read closing prices and unrealized USD profit or loss from local holdings exports."],
   weather: ["Weather", "Web", "Current conditions and up to seven days of forecasts by city or postal code."],
   web_fetch: ["Web Fetch", "Web", "Reads pages on the hostnames you allow."],
