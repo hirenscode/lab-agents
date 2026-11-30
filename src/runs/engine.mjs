@@ -3,6 +3,7 @@ import { SafetyError } from "../errors.mjs";
 import { hasFileUpdateGrant } from "../safety/file-update-grants.mjs";
 import { applyFileWrite } from "../safety/file-write.mjs";
 import { moveToQuarantine, restoreFromQuarantine } from "../safety/quarantine.mjs";
+import { recordTransaction } from "../tools/transaction-ledger.mjs";
 import { assertToolMix, toolCapabilities } from "../tools/registry.mjs";
 import { createApprovalInbox } from "./approval-inbox.mjs";
 import { createAgentChat } from "./chat.mjs";
@@ -299,6 +300,7 @@ export function createRunEngine(database, {
             || (config.type === "web_search" && ["search_query", "search_unavailable"].includes(error.code))
             || (config.type === "agent_message" && error.code === "invalid_tool")
             || (config.type === "portfolio_close" && error.code === "portfolio_data")
+            || (["sqlite_ledger", "sqlite_ledger_reader"].includes(config.type) && error.code === "invalid_tool")
             || (config.type === "file_writer" && ["file_conflict", "invalid_tool", "path_denied"].includes(error.code))
           )) {
             result = { error: error.message };
@@ -649,6 +651,13 @@ export function createRunEngine(database, {
           Object.assign(result, applyApprovedFile(runId, agent, approval.proposal, approvalId, {
             allowFutureUpdates: allowFutureUpdates || approval.proposal.allowFutureUpdates === true,
           }));
+        } else if (approval.proposal.kind === "ledger_transaction") {
+          const { proposal } = approval;
+          const config = agent.tools.find((tool) => tool.id === proposal.toolInstanceId && tool.type === "sqlite_ledger");
+          if (!config || tools.instance(config).scope.ledger !== proposal.ledger) {
+            reject("invalid_approval", "The ledger setup changed after this transaction was proposed");
+          }
+          result.recorded = recordTransaction(database, { approvalId, userId, runId, agentId: agent.id, proposal }, now);
         } else if (approval.proposal.kind === "personality" && personality?.applyProposal) {
           const ownMemory = approval.proposal.selfMemory === true && approval.proposal.name === "memory";
           if (!ownMemory && !agent.tools.some((tool) => tool.id === approval.proposal.toolInstanceId && tool.type === "personality_proposal")) {

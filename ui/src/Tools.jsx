@@ -50,7 +50,7 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
         <div className="tool-search"><Input type="search" aria-label="Search tools" placeholder="Search tools" value={query}
           leftIcon={<Icon name="search" size={16} aria-hidden="true" />} onChange={(e) => setQuery(e.target.value)} /></div>
         <div className="segmented" aria-label="Tool category">
-          {["All", "Files", "Web", "System"].map((group) => <Button key={group} variant={category === group ? "primary" : "plain"} aria-pressed={category === group}
+          {["All", "Files", "Data", "Web", "System"].map((group) => <Button key={group} variant={category === group ? "primary" : "plain"} aria-pressed={category === group}
             onClick={() => setCategory(group)}>{group}</Button>)}
         </div>
       </div>
@@ -60,13 +60,13 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
         const config = Object.keys(type.scopeSchema.properties).length > 0;
         const attached = !config && data.tools.some((tool) => tool.type === type.id && selection.includes(tool.id));
         return <Card key={type.id} className="tool-card">
-          <div className="card-top"><Icon name={group === "Files" ? "folder" : group === "Web" ? "wifi" : "settings"} size={19} aria-hidden="true" />
+          <div className="card-top"><Icon name={group === "Files" ? "folder" : group === "Data" ? "list" : group === "Web" ? "wifi" : "settings"} size={19} aria-hidden="true" />
             <Status state={type.permission === "propose" ? "awaiting_approval" : "idle"}>
               {type.id === "agent_message" ? "Agent communication" : type.permission === "propose" ? "Needs approval" : "Read only"}
             </Status></div>
           <h3>{label}</h3><p>{description}</p>
           {type.setupHint && <small className="muted">{type.setupHint}</small>}
-          <div className="tool-footer"><small>{type.id === "agent_message" ? "One receiving agent" : type.id === "weather" ? "Open-Meteo only" : type.id === "web_search" ? "Brave Search" : config ? group === "Web" ? "Allowed hostnames" : "Allowed folder" : "Static"}</small>
+          <div className="tool-footer"><small>{type.id === "agent_message" ? "One receiving agent" : type.id === "weather" ? "Open-Meteo only" : type.id === "web_search" ? "Brave Search" : group === "Data" ? "Named local ledger" : config ? group === "Web" ? "Allowed hostnames" : "Allowed folder" : "Static"}</small>
             <Button disabled={busy || attached} onClick={() => start(type)}>{attached ? "Added" : config ? "Set up" : onUse ? "Add to agent" : "Save setup"}</Button></div>
         </Card>;
       })}</div> : <Card><Empty title="No matching tool types">Try a different search or category.</Empty></Card>}
@@ -99,6 +99,7 @@ function ToolSetup({ type, tool, mounts, recipients, busy, onSubmit, onCancel })
     const data = new FormData(event.currentTarget);
     const updated = { ...initialScope };
     if (properties.mountId) updated.folder = data.get("folder");
+    if (properties.ledger) updated.ledger = data.get("ledger");
     if (properties.allowedDomains) updated.allowedDomains = data.get("domains").split(/[\n,]+/).map((item) => item.trim()).filter(Boolean);
     onSubmit(name, updated);
   }
@@ -124,6 +125,10 @@ function ToolSetup({ type, tool, mounts, recipients, busy, onSubmit, onCancel })
           options={recipients.map(({ id, name }) => ({ value: id, label: name }))} /></Field>
         {!recipients.length && <Notice>Enable Agent Aware on the receiving agent first.</Notice>}
       </>}
+      {properties.ledger && <Field label="Ledger name" hint="Use the same name on the writer and reader to access the same ledger.">
+        <Input name="ledger" required maxLength={48} pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)*"
+          defaultValue={scope.ledger ?? ""} placeholder="household" />
+      </Field>}
       {properties.allowedDomains && <Field label="Allowed hostnames" hint="Enter one exact hostname per line.">
         <TextArea name="domains" rows="4" required defaultValue={scope.allowedDomains?.join("\n")} placeholder="example.com" />
       </Field>}

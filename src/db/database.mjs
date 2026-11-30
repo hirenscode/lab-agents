@@ -14,6 +14,7 @@ const migrations = [
   new URL("./migrations/009-agent-message-history.sql", import.meta.url),
   new URL("./migrations/010-agent-written-files.sql", import.meta.url),
   new URL("./migrations/011-file-update-grants.sql", import.meta.url),
+  new URL("./migrations/012-transaction-ledger.sql", import.meta.url),
 ];
 export const SCHEMA_VERSION = migrations.length;
 

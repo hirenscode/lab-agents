@@ -155,6 +155,9 @@ label:has(> input[type="checkbox"]:focus-visible), label:has(> input[type="radio
 .meter b { font-weight: var(--font-weight-semibold); }
 .approval .actions, .approval .checkbox { margin-top: 12px; }
 .approval { overflow-wrap: anywhere; }
+.ledger-preview { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 12px 0; }
+.ledger-preview dt { color: var(--muted); }
+.ledger-preview dd { margin: 0; }
 .approval-grants { list-style: none; padding: 0; margin: 0; overflow-wrap: anywhere; }
 .proposal-text, .read-file { border: 1px solid var(--line); background: var(--surface-2); border-radius: 8px; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 52vh; overflow: auto; }
 .files-grid { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 14px; align-items: start; }

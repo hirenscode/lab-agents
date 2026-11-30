@@ -2,14 +2,31 @@ import React, { useState } from "react";
 import { Checkbox } from "@hirenscode/hexagon-ui";
 import { Button, Card, Details, Empty, ErrorText, Heading, Status, Link } from "./common.jsx";
 
+function LedgerPreview({ ledger, transaction }) {
+  const { occurredOn, amountMinor, currency, description, category, reference } = transaction;
+  const format = new Intl.NumberFormat(undefined, { style: "currency", currency, currencyDisplay: "code" });
+  const displayAmount = format.format(amountMinor / 10 ** format.resolvedOptions().maximumFractionDigits);
+  return <>
+    <p>Record a transaction in <strong>{ledger}</strong>.</p>
+    <dl className="ledger-preview">
+      <dt>Date</dt><dd><time dateTime={occurredOn}>{occurredOn}</time></dd>
+      <dt>Amount</dt><dd>{displayAmount}</dd>
+      <dt>Description</dt><dd>{description}</dd>
+      {category && <><dt>Category</dt><dd>{category}</dd></>}
+      {reference && <><dt>Reference</dt><dd>{reference}</dd></>}
+    </dl>
+  </>;
+}
+
 export function ApprovalCard({ approval, runId, agentName, pending, busy, update, compact = false }) {
   const [allowFutureUpdates, setAllowFutureUpdates] = useState(false);
   const { proposal } = approval;
   const path = `/runs/${runId}/approvals/${approval.id}`;
   const fileMove = proposal.kind === "quarantine";
   const fileWrite = proposal.kind === "file_write";
+  const ledgerEntry = proposal.kind === "ledger_transaction";
   const newDecision = pending && approval.status === "pending";
-  const preview = !fileMove && <>
+  const preview = !fileMove && !ledgerEntry && <>
     {proposal.previous && <Details title="Previous text"><pre className="proposal-text">{proposal.previous.content}</pre></Details>}
     <pre className="proposal-text">{proposal.content}</pre>
   </>;
@@ -21,7 +38,7 @@ export function ApprovalCard({ approval, runId, agentName, pending, busy, update
       </Status>
     </div>
     {agentName && <p className="muted"><Link href={`#runs/${runId}`}>{agentName} · Run #{runId}</Link></p>}
-    {fileMove ? <><p>Move <strong>{proposal.path}</strong> to quarantine.</p>
+    {ledgerEntry ? <LedgerPreview ledger={proposal.ledger} transaction={proposal.transaction} /> : fileMove ? <><p>Move <strong>{proposal.path}</strong> to quarantine.</p>
       {proposal.keep && <p className="muted">Keep {proposal.keep.path}</p>}</> : fileWrite
       ? <p>{proposal.previous ? "Update" : "Create"} <strong>{[proposal.scope.mountId, proposal.scope.folder, proposal.path].filter(Boolean).join("/")}</strong>.</p>
       : <p>{["memory", "learning"].includes(proposal.name) ? "Add to" : "Update"} <strong>{proposal.name}.md</strong>{proposal.source === "web" && " from web reference data"}.</p>}
