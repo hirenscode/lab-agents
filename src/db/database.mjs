@@ -17,6 +17,7 @@ const migrations = [
   new URL("./migrations/012-transaction-ledger.sql", import.meta.url),
   new URL("./migrations/013-agent-sqlite-tables.sql", import.meta.url),
   new URL("./migrations/014-retire-sqlite-ledger-tools.sql", import.meta.url),
+  new URL("./migrations/015-drop-legacy-ledger-table.sql", import.meta.url),
 ];
 export const SCHEMA_VERSION = migrations.length;
 

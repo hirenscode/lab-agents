@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { openDatabase, SCHEMA_VERSION } from "../src/db/database.mjs";
 import { MigrationError } from "../src/errors.mjs";
 import { initializeDataDirectory } from "../src/storage.mjs";
+import { applySqliteTableProposal, proposeCreateTable } from "../src/tools/sqlite-tables.mjs";
 import { fakeClock } from "../test-support/fake-clock.mjs";
 
 function makeDataDir(t) {
@@ -31,7 +32,7 @@ test("migration creates the data layout and survives restart without reapplying"
   const database = openDatabase(path, clock.now);
   try {
     assert.deepEqual(tables(database), [
-      "agent_chat_turns", "agent_message_workflows", "agent_messages", "agent_skills", "agent_sqlite_tables", "agent_tools", "agent_written_files", "agents", "approvals", "audit_log", "brains", "duplicate_hashes", "file_update_grants", "ledger_transactions", "local_admins", "run_events",
+      "agent_chat_turns", "agent_message_workflows", "agent_messages", "agent_skills", "agent_sqlite_tables", "agent_tools", "agent_written_files", "agents", "approvals", "audit_log", "brains", "duplicate_hashes", "file_update_grants", "local_admins", "run_events",
       "runs", "schema_version", "sessions", "skills", "sqlite_sequence", "tool_instances", "triggers", "users",
     ]);
     database.prepare("INSERT INTO users (dsm_username, role, created_at) VALUES (?, ?, ?)")
@@ -127,6 +128,34 @@ test("retiring the old ledger setups closes pending writes and preserves history
     assert.deepEqual(next.prepare("PRAGMA foreign_key_check").all(), []);
   } finally {
     next.close();
+  }
+});
+
+test("the legacy ledger table is removed while independent tables and approval history survive", (t) => {
+  const path = join(makeDataDir(t), "ledger-cutover.sqlite");
+  const prior = openDatabase(path);
+  prior.exec("DELETE FROM schema_version WHERE version=15");
+  prior.exec(readFileSync(new URL("../src/db/migrations/012-transaction-ledger.sql", import.meta.url), "utf8"));
+  prior.exec(`
+    INSERT INTO users (id,dsm_username,role,created_at) VALUES (1,'owner','user','now');
+    INSERT INTO agents (id,owner_id,name,created_at) VALUES (1,1,'Bookkeeper','now');
+    INSERT INTO runs (id,agent_id,owner_id,state) VALUES (1,1,1,'done');
+    INSERT INTO approvals (id,run_id,status,proposal_json) VALUES (1,1,'approved','{"kind":"ledger_transaction"}');
+    INSERT INTO ledger_transactions (owner_id,agent_id,approval_id,ledger,occurred_on,amount_minor,currency,
+      description,category,reference,recorded_at) VALUES (1,1,1,'operating','2026-11-29',25,'USD','Fixture','','','now');
+  `);
+  const proposal = proposeCreateTable(prior, { name: "operating", columns: [{ name: "memo", type: "TEXT" }] });
+  applySqliteTableProposal(prior, 1, proposal, () => new Date("2026-11-30"));
+  prior.exec("INSERT INTO operating(memo) VALUES ('kept')");
+  prior.close();
+  const upgraded = openDatabase(path);
+  try {
+    assert.equal(tables(upgraded).includes("ledger_transactions"), false);
+    assert.equal(upgraded.prepare("SELECT memo FROM operating").get().memo, "kept");
+    assert.equal(upgraded.prepare("SELECT status FROM approvals WHERE id=1").get().status, "approved");
+    assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    upgraded.close();
   }
 });
 
