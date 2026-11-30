@@ -108,6 +108,15 @@ label:has(> input[type="checkbox"]:focus-visible), label:has(> input[type="radio
 .tool-card { display: grid; grid-template-rows: auto auto 1fr auto; gap: 8px; padding: 16px !important; }
 .tool-card p { color: var(--muted); font-size: var(--font-size-sm); }
 .tool-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }
+.saved-tools { list-style: none; margin: 0; padding: 0; }
+.saved-tool {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 8px 16px; padding: 12px clamp(10px, 2vw, 18px);
+}
+.saved-tool + .saved-tool { border-top: 1px solid var(--line); }
+.saved-tool h3 { overflow-wrap: anywhere; }
+.saved-tool p { font-size: var(--font-size-sm); color: var(--muted); margin: 4px 0 0; }
+.saved-tool > .actions { justify-self: end; }
 .narrow { max-width: 740px; }
 .run-grid { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(270px, 1fr); gap: 15px; align-items: start; }
 .log-panel { min-height: 285px; }
@@ -198,6 +207,7 @@ label:has(> input[type="checkbox"]:focus-visible), label:has(> input[type="radio
   .log-list > li { grid-template-columns: 82px minmax(0, 1fr); }
   .log-list > li > .log-text { grid-column: 1 / -1; }
   .list-row { flex-wrap: wrap; }
+  .saved-tool-picker { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0ms !important; } }
 

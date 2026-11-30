@@ -1,10 +1,33 @@
-import React, { useState } from "react";
-import { Icon, Input, TextArea } from "@hirenscode/hexagon-ui";
+import React, { useRef, useState } from "react";
+import { Button as HexButton, Dropdown, DropdownItem, Icon, Input, TextArea, useDesignTokens } from "@hirenscode/hexagon-ui";
 import { Button, Card, Choice, ConfirmDialog, Empty, ErrorText, Field, Heading, Link, Status, Notice } from "./common.jsx";
 import { agentAwareTrigger, typeInfo } from "./model.mjs";
 
 function typeLabel(id) {
   return typeInfo[id] ?? [id, "System", ""];
+}
+
+function setupSummary(tool, data, label, description) {
+  const { tableId, agentId, allowedDomains, mountId, folder } = tool.scope;
+  let scope;
+  if (tableId !== undefined) scope = data.sqliteTables.find(({ id }) => id === tableId)?.name ?? "Table unavailable";
+  else if (agentId !== undefined) scope = data.agents.find(({ id }) => id === agentId)?.name ?? "Receiving agent unavailable";
+  else if (allowedDomains?.length) scope = allowedDomains.join(", ");
+  else if (mountId) scope = [mountId, folder].filter(Boolean).join("/");
+  return [tool.name === label ? "" : label, scope || description].filter(Boolean).join(" · ");
+}
+
+function SetupActions({ name, disabled, onEdit, onDelete }) {
+  const { theme } = useDesignTokens();
+  const trigger = useRef(null);
+  return <Dropdown theme={theme} placement="bottom-end" disabled={disabled}
+    onKeyDown={(event) => { if (event.key === "Escape") trigger.current?.focus(); }}
+    trigger={<HexButton ref={trigger} variant="text" size="small" disabled={disabled} aria-label={`Actions for ${name}`}>
+      Actions <Icon name="chevronDown" size={16} aria-hidden="true" />
+    </HexButton>}>
+    <DropdownItem onClick={onEdit}>Edit setup</DropdownItem>
+    <DropdownItem onClick={onDelete}>Delete setup</DropdownItem>
+  </Dropdown>;
 }
 
 export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack, edit, sourceAgentId }) {
@@ -20,9 +43,11 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
     const [name, group, description] = typeLabel(id);
     return (category === "All" || group === category) && (name + " " + description).toLowerCase().includes(query.toLowerCase());
   });
-  const saved = data.tools.filter((tool) => {
-    const [name, group] = typeLabel(tool.type);
-    return (category === "All" || group === category) && (tool.name + " " + name).toLowerCase().includes(query.toLowerCase());
+  const saved = data.tools.flatMap((tool) => {
+    const [name, group, description] = typeLabel(tool.type);
+    if (category !== "All" && group !== category) return [];
+    const summary = setupSummary(tool, data, name, description);
+    return `${tool.name} ${summary}`.toLowerCase().includes(query.toLowerCase()) ? [{ tool, summary }] : [];
   });
   async function save(type, name, scope, tool) {
     setBusy(true);
@@ -52,7 +77,7 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
     else await save(type, typeLabel(type.id)[0], {});
   }
   return <section>
-    <Heading title={setup ? (setup.tool ? "Edit tool limits" : "Set up tool") : "Tools library"}
+    <Heading title={setup ? (setup.tool ? "Edit tool setup" : "Set up tool") : "Tools library"}
       description={setup ? typeLabel(setup.type.id)[2] : "Choose a tool type or reuse a saved setup."}
       action={onBack && <Button onClick={onBack}>Back to agent</Button>} />
     <ErrorText message={error} />
@@ -84,17 +109,24 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
       })}</div> : <Card><Empty title="No matching tool types">Try a different search or category.</Empty></Card>}
       <h2 className="section-label">Saved tool setups</h2>
       {!saved.length ? <Card><Empty title="No saved setups here">Configured tool instances appear here.</Empty></Card> :
-        <Card className="list-card">{saved.map((tool) => {
+        <Card><ul className="saved-tools" role="list">{saved.map(({ tool, summary }) => {
           const attached = selection.includes(tool.id);
-          return <div className="list-row" key={tool.id}><div><strong>{tool.name}</strong>
-            <p>{tool.description || typeLabel(tool.type)[0]}</p>
-            {tool.scope.tableId !== undefined && <small className="muted">{data.sqliteTables.find(({ id }) => id === tool.scope.tableId)?.name ?? "Table unavailable"}</small>}</div>
-            <div className="actions">
-              <Button onClick={() => setSetup({ type: data.types.find(({ id }) => id === tool.type), tool })}>Edit limits</Button>
-              {onUse ? <Button disabled={attached} variant="primary" onClick={() => onUse(tool)}>{attached ? "Added" : "Add to agent"}</Button>
-                : <Button variant="danger" disabled={busy} onClick={() => setDeleting(tool)}>Delete setup</Button>}
-            </div></div>;
-        })}</Card>}
+          const editSetup = () => {
+            setError("");
+            setSetup({ type: data.types.find(({ id }) => id === tool.type), tool });
+          };
+          return <li className={onUse ? "saved-tool saved-tool-picker" : "saved-tool"} key={tool.id}>
+            <div>
+              <h3>{tool.name}</h3>
+              {summary && <p>{summary}</p>}
+            </div>
+            {onUse ? <div className="actions">
+              <Button variant="plain" onClick={editSetup}>Edit setup</Button>
+              <Button disabled={attached} variant="primary" onClick={() => onUse(tool)}>{attached ? "Added" : "Add to agent"}</Button>
+            </div> : <SetupActions name={tool.name} disabled={busy} onEdit={editSetup}
+              onDelete={() => setDeleting(tool)} />}
+          </li>;
+        })}</ul></Card>}
     </>}
     {deleting && <ConfirmDialog title={`Delete ${deleting.name}?`} confirmation="Delete setup"
       onConfirm={agentsUsingSetup.length ? undefined : deleteSetup} onClose={() => setDeleting(null)}>
