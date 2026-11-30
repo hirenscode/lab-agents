@@ -10,6 +10,7 @@ import { portfolioAtClose } from "./portfolio.mjs";
 import { lookupWeather, weatherArgsSchema } from "./weather.mjs";
 import { ledgerName, normalizeLedgerName, proposeTransaction, readTransactions,
   transactionFields, transactionFilters } from "./transaction-ledger.mjs";
+import { proposeCreateTable, proposeDropTable, tableColumns, tableId, tableName, uniqueColumns } from "./sqlite-tables.mjs";
 import { searchArgsSchema, searchSetup } from "./web-search.mjs";
 
 const string = { type: "string", minLength: 1 };
@@ -18,6 +19,7 @@ const object = (properties = {}, required = Object.keys(properties)) => ({
 });
 const mountScope = object({ mountId: string, folder: { type: "string" } }, ["mountId"]);
 const ledgerScope = object({ ledger: ledgerName });
+const sqliteTableScope = object({ tableId });
 const fileArg = object({ path: string });
 const moverScope = object({ ...mountScope.properties, requireDuplicate: { type: "boolean" } }, ["mountId"]);
 const webTools = new Set(["web_fetch", "web_search", "weather"]);
@@ -37,7 +39,7 @@ function validate(value, schema) {
     return Number.isSafeInteger(value) && value >= schema.minimum && value <= schema.maximum;
   }
   if (schema.type === "array") {
-    return Array.isArray(value) && value.length >= schema.minItems && value.length <= 64
+    return Array.isArray(value) && value.length >= schema.minItems && value.length <= (schema.maxItems ?? 64)
       && value.every((item) => validate(item, schema.items));
   }
   return !!value && typeof value === "object" && !Array.isArray(value)
@@ -114,6 +116,17 @@ export function createToolRegistry({ pathGuard, dataDir, fetchAllowed = createUr
       run(args, { scope, userId }) {
         return readTransactions(database, userId, scope.ledger, args);
       },
+    },
+    {
+      id: "sqlite_table_creator", permission: "propose", scopeSchema: object(),
+      argsSchema: object({ name: tableName, columns: tableColumns, unique: uniqueColumns }, ["name", "columns"]),
+      describe: () => "Propose a new managed SQLite table with typed columns. The owner reviews its exact schema.",
+      run(args) { return { proposal: proposeCreateTable(database, args) }; },
+    },
+    {
+      id: "sqlite_table_dropper", permission: "propose", scopeSchema: sqliteTableScope, argsSchema: object(),
+      describe: ({ tableId }) => `Propose permanently dropping managed SQLite table ${tableId} after owner approval.`,
+      run(_args, { scope, userId }) { return { proposal: proposeDropTable(database, userId, scope.tableId) }; },
     },
     {
       id: "portfolio_close", permission: "read", scopeSchema: mountScope,

@@ -12,6 +12,8 @@ export const typeInfo = {
   file_reader: ["File Reader", "Files", "Reads text files within an allowed folder."],
   file_writer: ["File Writer", "Files", "Creates text files with approval. You can allow future updates to individual files the agent created."],
   sqlite_ledger: ["SQLite Transaction Log", "Data", "Proposes a structured entry in a named local ledger for approval."],
+  sqlite_table_creator: ["SQLite Table Creator", "Data", "Proposes a new SQLite table with columns and constraints."],
+  sqlite_table_dropper: ["SQLite Table Dropper", "Data", "Proposes permanently dropping a selected SQLite table."],
   sqlite_ledger_reader: ["SQLite Ledger Reader", "Data", "Looks up approved entries in a named local ledger."],
   portfolio_close: ["Portfolio P/L", "Files", "Read closing prices and unrealized USD profit or loss from local holdings exports."],
   weather: ["Weather", "Web", "Current conditions and up to seven days of forecasts by city or postal code."],

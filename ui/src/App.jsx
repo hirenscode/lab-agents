@@ -103,10 +103,10 @@ function Console({ session, onLogout, theme, switchTheme }) {
   const [error, setError] = useState("");
   const api = useMemo(() => createApi(session.csrfToken), [session.csrfToken]);
   const refresh = useCallback(async () => {
-    const [agents, tools, brains, runs, types, mounts, skills] = await Promise.all(
-      ["/agents", "/tools", "/brains", "/runs", "/tool-types", "/mounts", "/skills"].map((path) => api(path)));
+    const [agents, tools, brains, runs, types, mounts, skills, sqliteTables] = await Promise.all(
+      ["/agents", "/tools", "/brains", "/runs", "/tool-types", "/mounts", "/skills", "/sqlite-tables"].map((path) => api(path)));
     const triggers = Object.fromEntries(await Promise.all(agents.map(async ({ id }) => [id, await api(`/agents/${id}/triggers`)])));
-    setData({ agents, tools, brains, runs, types, mounts, skills, triggers });
+    setData({ agents, tools, brains, runs, types, mounts, skills, sqliteTables, triggers });
   }, [api]);
   const report = useCallback((err) => {
     if (err.status === 401) onLogout();

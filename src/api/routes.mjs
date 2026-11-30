@@ -6,13 +6,14 @@ import { receivingAgent } from "../runs/agent-messages.mjs";
 import { createAgentStore, identifier } from "./agents.mjs";
 import { createSkillStore } from "./skills.mjs";
 import { exportAgent, importAgent } from "./agent-archive.mjs";
+import { getSqliteTable, listSqliteTables } from "../tools/sqlite-tables.mjs";
 import { agentArchiveLimit } from "../agent-archive-format.mjs";
 
 const failures = {
   unauthorized: 401, bad_credentials: 401, otp_required: 401, otp_wrong: 401, otp_enforced: 401,
   account_disabled: 403, account_denied: 403, ip_blocked: 403, csrf_denied: 403, forbidden: 403, local_denied: 403,
   dsm_unavailable: 503, rate_limited: 429, not_found: 404, in_use: 409, chat_busy: 409, file_conflict: 409, skill_conflict: 409, permission_denied: 403,
-  archive_too_large: 413,
+  archive_too_large: 413, sqlite_conflict: 409,
 };
 
 export function installApi(app, services, config, now) {
@@ -58,6 +59,7 @@ export function installApi(app, services, config, now) {
     route("GET", "/session", (_req, _reply, { session: { user, csrfToken } }) => ({ user, csrfToken }));
     route("POST", "/logout", (req, reply, { sessions, session }) => sessions.logout(req, reply, session));
     route("GET", "/tool-types", (_req, _reply, { tools }) => tools.list());
+    route("GET", "/sqlite-tables", (_req, _reply, { database, user }) => listSqliteTables(database, user.id));
     route("GET", "/mounts", () => config.mounts.map(({ id, mode }) => ({ id, mode })));
 
     const ownedTool = (database, owner, id) => {
@@ -75,6 +77,7 @@ export function installApi(app, services, config, now) {
     route("POST", "/tools", (req, reply, { database, user, tools }) => {
       const saved = tools.instance(req.body);
       if (saved.type === "agent_message") receivingAgent(database, user.id, saved.scope.agentId);
+      if (saved.scope.tableId !== undefined) getSqliteTable(database, user.id, saved.scope.tableId);
       const result = database.prepare("INSERT INTO tool_instances(owner_id,type,name,scope_json,permission,created_at) VALUES(?,?,?,?,?,?)")
         .run(user.id, saved.type, saved.name, JSON.stringify(saved.scope), saved.permission, now().toISOString());
       return reply.code(201).send({ id: Number(result.lastInsertRowid), ...saved });
@@ -84,6 +87,7 @@ export function installApi(app, services, config, now) {
       const old = ownedTool(database, user.id, id);
       const saved = tools.instance({ ...(req.body ?? {}), type: old.type, permission: old.permission });
       if (saved.type === "agent_message") receivingAgent(database, user.id, saved.scope.agentId);
+      if (saved.scope.tableId !== undefined) getSqliteTable(database, user.id, saved.scope.tableId);
       database.prepare("UPDATE tool_instances SET name=?,scope_json=? WHERE id=? AND owner_id=?")
         .run(saved.name, JSON.stringify(saved.scope), id, user.id);
       return { id, ...saved };

@@ -18,6 +18,15 @@ function LedgerPreview({ ledger, transaction }) {
   </>;
 }
 
+function SqlitePreview({ proposal }) {
+  if (proposal.kind === "sqlite_create_table") return <>
+    <p>Create SQLite table <strong>{proposal.schema.name}</strong>.</p>
+    <pre className="proposal-text">{proposal.sql}</pre>
+  </>;
+  return <p>Permanently drop SQLite table <strong>{proposal.tableName}</strong> and delete {proposal.rowCount}
+    {proposal.rowCount === 1 ? " row" : " rows"}.</p>;
+}
+
 export function ApprovalCard({ approval, runId, agentName, pending, busy, update, compact = false }) {
   const [allowFutureUpdates, setAllowFutureUpdates] = useState(false);
   const { proposal } = approval;
@@ -25,8 +34,10 @@ export function ApprovalCard({ approval, runId, agentName, pending, busy, update
   const fileMove = proposal.kind === "quarantine";
   const fileWrite = proposal.kind === "file_write";
   const ledgerEntry = proposal.kind === "ledger_transaction";
+  const sqliteChange = ["sqlite_create_table", "sqlite_drop_table"].includes(proposal.kind);
+  const sqliteDrop = proposal.kind === "sqlite_drop_table";
   const newDecision = pending && approval.status === "pending";
-  const preview = !fileMove && !ledgerEntry && <>
+  const preview = !fileMove && !ledgerEntry && !sqliteChange && <>
     {proposal.previous && <Details title="Previous text"><pre className="proposal-text">{proposal.previous.content}</pre></Details>}
     <pre className="proposal-text">{proposal.content}</pre>
   </>;
@@ -38,7 +49,8 @@ export function ApprovalCard({ approval, runId, agentName, pending, busy, update
       </Status>
     </div>
     {agentName && <p className="muted"><Link href={`#runs/${runId}`}>{agentName} · Run #{runId}</Link></p>}
-    {ledgerEntry ? <LedgerPreview ledger={proposal.ledger} transaction={proposal.transaction} /> : fileMove ? <><p>Move <strong>{proposal.path}</strong> to quarantine.</p>
+    {sqliteChange ? <SqlitePreview proposal={proposal} />
+      : ledgerEntry ? <LedgerPreview ledger={proposal.ledger} transaction={proposal.transaction} /> : fileMove ? <><p>Move <strong>{proposal.path}</strong> to quarantine.</p>
       {proposal.keep && <p className="muted">Keep {proposal.keep.path}</p>}</> : fileWrite
       ? <p>{proposal.previous ? "Update" : "Create"} <strong>{[proposal.scope.mountId, proposal.scope.folder, proposal.path].filter(Boolean).join("/")}</strong>.</p>
       : <p>{["memory", "learning"].includes(proposal.name) ? "Add to" : "Update"} <strong>{proposal.name}.md</strong>{proposal.source === "web" && " from web reference data"}.</p>}
@@ -47,9 +59,9 @@ export function ApprovalCard({ approval, runId, agentName, pending, busy, update
     {newDecision && fileWrite && <Checkbox className="checkbox" label="Allow this agent to update this file in the future"
       checked={allowFutureUpdates} disabled={busy} onChange={(event) => setAllowFutureUpdates(event.target.checked)} />}
     {pending && <div className="actions">
-      {approval.status !== "rejected" && <Button variant="primary" disabled={busy}
+      {approval.status !== "rejected" && <Button variant={sqliteDrop ? "danger" : "primary"} disabled={busy}
         onClick={() => update(path, { decision: "approved", ...(allowFutureUpdates && newDecision && { allowFutureUpdates }) })}>
-        {approval.status === "approved" ? "Retry approved action" : allowFutureUpdates ? "Approve and allow future updates" : "Approve"}
+        {approval.status === "approved" ? "Retry approved action" : allowFutureUpdates ? "Approve and allow future updates" : sqliteDrop ? "Approve table drop" : "Approve"}
       </Button>}
       {approval.status !== "approved" && <Button disabled={busy} onClick={() => update(path, { decision: "rejected" })}>
         {approval.status === "rejected" ? "Finish rejecting" : "Reject"}

@@ -3,6 +3,7 @@ import { SafetyError } from "../errors.mjs";
 import { hasFileUpdateGrant } from "../safety/file-update-grants.mjs";
 import { applyFileWrite } from "../safety/file-write.mjs";
 import { moveToQuarantine, restoreFromQuarantine } from "../safety/quarantine.mjs";
+import { applySqliteTableProposal, sqliteApprovalTools } from "../tools/sqlite-tables.mjs";
 import { recordTransaction } from "../tools/transaction-ledger.mjs";
 import { assertToolMix, toolCapabilities } from "../tools/registry.mjs";
 import { createApprovalInbox } from "./approval-inbox.mjs";
@@ -131,6 +132,29 @@ export function createRunEngine(database, {
     database.prepare("UPDATE runs SET step=?,tokens_json=?,resume_json=? WHERE id=?")
       .run(checkpoint.steps, JSON.stringify(checkpoint.tokens), JSON.stringify(checkpoint), runId);
     personality?.checkpoint?.(read(runId), checkpoint);
+  }
+
+  function recordApprovalDecision(userId, runId, approvalId, decision, allowFutureUpdates) {
+    const changed = database.prepare(`UPDATE approvals SET status=?,decided_by=?,decided_at=?,
+      proposal_json=CASE WHEN ? THEN json_set(proposal_json,'$.allowFutureUpdates',json('true')) ELSE proposal_json END
+      WHERE id=? AND status='pending'`).run(decision, userId, time(), Number(allowFutureUpdates), approvalId);
+    if (!changed.changes) reject("invalid_approval", "Approval is no longer available");
+    recordAudit(database, { userId, runId, action: "approval", decision, approvalId }, now);
+  }
+
+  function saveApprovalResult(runId, saved, result, approvalId) {
+    saved.toolResults.push(toolMessage(saved.approvalTool, result));
+    delete saved.approvalId;
+    delete saved.approvalTool;
+    save(runId, saved);
+    state(runId, "queued", { approvalId, decision: result.decision });
+  }
+
+  function resumeAfterApproval(userId, runId) {
+    const previous = active.get(runId)?.promise;
+    if (previous) void previous.then(() => kick(runId));
+    else kick(runId);
+    return get(userId, runId);
   }
 
   function queuePosition(runId) {
@@ -300,7 +324,7 @@ export function createRunEngine(database, {
             || (config.type === "web_search" && ["search_query", "search_unavailable"].includes(error.code))
             || (config.type === "agent_message" && error.code === "invalid_tool")
             || (config.type === "portfolio_close" && error.code === "portfolio_data")
-            || (["sqlite_ledger", "sqlite_ledger_reader"].includes(config.type) && error.code === "invalid_tool")
+            || (config.type.startsWith("sqlite_") && ["invalid_tool", "not_found", "sqlite_conflict"].includes(error.code))
             || (config.type === "file_writer" && ["file_conflict", "invalid_tool", "path_denied"].includes(error.code))
           )) {
             result = { error: error.message };
@@ -620,7 +644,8 @@ export function createRunEngine(database, {
     decide(userId, runId, approvalId, decision, allowFutureUpdates = false) {
       const run = get(userId, runId);
       const approval = run.approvals.find(({ id }) => id === approvalId);
-      const saved = JSON.parse(read(runId).resume_json);
+      const { resume_json: checkpoint } = read(runId);
+      const saved = JSON.parse(checkpoint);
       if (run.state !== "awaiting_approval" || saved.approvalId !== approvalId || !approval ||
           !["approved", "rejected"].includes(decision) || !["pending", decision].includes(approval.status)) {
         reject("invalid_approval", "Approval is no longer available");
@@ -629,14 +654,35 @@ export function createRunEngine(database, {
           (allowFutureUpdates && (decision !== "approved" || approval.proposal.kind !== "file_write" || approval.status !== "pending"))) {
         reject("invalid_approval", "Standing approval applies only when approving a proposed file write");
       }
+      const { proposal } = approval;
+      const sqliteType = sqliteApprovalTools.get(proposal.kind);
+      if (sqliteType) {
+        database.exec("BEGIN IMMEDIATE");
+        try {
+          const current = read(runId);
+          if (current.state !== "awaiting_approval" || current.resume_json !== checkpoint) {
+            reject("invalid_approval", "Approval is no longer available");
+          }
+          recordApprovalDecision(userId, runId, approvalId, decision, false);
+          const result = { decision };
+          if (decision === "approved") {
+            const { tools: attached } = agentWithTools(database, userId, run.agent_id);
+            const config = attached.find((tool) => tool.id === proposal.toolInstanceId && tool.type === sqliteType);
+            if (!config || tools.instance(config).scope.tableId !== proposal.tableId) {
+              reject("invalid_approval", "The SQLite tool setup changed after this action was proposed");
+            }
+            result.sqlite = applySqliteTableProposal(database, userId, proposal, now);
+            recordAudit(database, { userId, runId, action: "sqlite_change", approvalId }, now);
+          }
+          saveApprovalResult(runId, saved, result, approvalId);
+          database.exec("COMMIT");
+        } catch (error) { database.exec("ROLLBACK"); throw error; }
+        return resumeAfterApproval(userId, runId);
+      }
       if (approval.status === "pending") {
         database.exec("BEGIN IMMEDIATE");
         try {
-          const changed = database.prepare(`UPDATE approvals SET status=?,decided_by=?,decided_at=?,
-            proposal_json=CASE WHEN ? THEN json_set(proposal_json,'$.allowFutureUpdates',json('true')) ELSE proposal_json END
-            WHERE id=? AND status='pending'`).run(decision, userId, time(), Number(allowFutureUpdates), approvalId);
-          if (!changed.changes) reject("invalid_approval", "Approval is no longer available");
-          recordAudit(database, { userId, runId, action: "approval", decision, approvalId }, now);
+          recordApprovalDecision(userId, runId, approvalId, decision, allowFutureUpdates);
           database.exec("COMMIT");
         } catch (error) { database.exec("ROLLBACK"); throw error; }
       }
@@ -668,15 +714,8 @@ export function createRunEngine(database, {
           reject("invalid_approval", "Proposal type is unavailable");
         }
       }
-      saved.toolResults.push(toolMessage(saved.approvalTool, result));
-      delete saved.approvalId;
-      delete saved.approvalTool;
-      save(runId, saved);
-      state(runId, "queued", { approvalId, decision });
-      const previous = active.get(runId)?.promise;
-      if (previous) void previous.then(() => kick(runId));
-      else kick(runId);
-      return get(userId, runId);
+      saveApprovalResult(runId, saved, result, approvalId);
+      return resumeAfterApproval(userId, runId);
     },
     restore(userId, id, approvalId) {
       const run = get(userId, id);

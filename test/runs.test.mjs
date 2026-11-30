@@ -28,7 +28,7 @@ function fixture(t, { type, scope, script, energy, toolOverride, now, memory = f
     const fileChange = type === "file_mover" || type === "file_writer";
     db.prepare("INSERT INTO tool_instances(id,owner_id,type,name,scope_json,permission,created_at) VALUES(12,1,?,'Tool',?,?,'now')")
       .run(type, JSON.stringify(scope ?? (fileChange ? { mountId: "files" } : {})),
-        fileChange || type === "sqlite_ledger" ? "propose" : "read");
+        fileChange || ["sqlite_ledger", "sqlite_table_creator"].includes(type) ? "propose" : "read");
     db.exec("INSERT INTO agent_tools(agent_id,tool_instance_id,owner_id) VALUES(10,12,1)");
   }
   const pathGuard = createPathGuard([{ id: "files", directory: folder, mode: "write" }]);
@@ -338,6 +338,75 @@ test("SQLite ledger validates transaction fields, filters, and scope", async (t)
   }
   await assert.rejects(tools.run(ledgerReader(), { from: "2026-11-29", through: "2026-11-28" }, { userId: 1 }),
     { code: "invalid_tool" });
+});
+
+const managedTable = { name: "securities", columns: [
+  { name: "trade_id", type: "TEXT", required: true },
+  { name: "quantity", type: "INTEGER", required: true },
+], unique: [["trade_id", "quantity"]] };
+
+test("managed SQLite table creation and dropping require atomic, scoped approval", async (t) => {
+  const { engine, db, state, tools } = fixture(t, {
+    type: "sqlite_table_creator",
+    script({ messages }) {
+      if (messages.at(-1).role === "tool") return answer("Finished");
+      return answer("", [messages[1].content === "create" ? call(12, managedTable) : call(13)]);
+    },
+  });
+  const started = engine.spawn(1, 10, "create");
+  const { approvals: [create] } = await state(started.id, "awaiting_approval");
+  assert.match(create.proposal.sql, /CREATE TABLE "securities"/);
+  const lookup = () => db.prepare("SELECT id FROM agent_sqlite_tables WHERE name='securities'").get();
+  assert.equal(lookup(), undefined);
+  assert.throws(() => engine.decide(2, started.id, create.id, "approved"), { code: "not_found" });
+  db.exec(`CREATE TRIGGER deny_schema_resume BEFORE UPDATE OF resume_json ON runs
+    WHEN json_extract(OLD.resume_json,'$.approvalId') IS NOT NULL AND json_extract(NEW.resume_json,'$.approvalId') IS NULL
+    BEGIN SELECT RAISE(ABORT, 'simulated checkpoint failure'); END`);
+  assert.throws(() => engine.decide(1, started.id, create.id, "approved"), /simulated checkpoint failure/);
+  assert.equal(lookup(), undefined);
+  assert.equal(engine.get(1, started.id).approvals[0].status, "pending");
+  db.exec("DROP TRIGGER deny_schema_resume");
+  engine.decide(1, started.id, create.id, "approved");
+  await state(started.id, "done");
+  assert.throws(() => engine.decide(1, started.id, create.id, "approved"), { code: "invalid_approval" });
+  const tableId = lookup().id;
+  const dropper = { type: "sqlite_table_dropper", permission: "propose", name: "Drop", scope: { tableId } };
+  await assert.rejects(tools.run(dropper, {}, { userId: 2 }), { code: "not_found" });
+  db.prepare("INSERT INTO tool_instances VALUES (13,1,?,'Drop',?,'propose','now')")
+    .run(dropper.type, JSON.stringify(dropper.scope));
+  db.exec("INSERT INTO agent_tools(agent_id,tool_instance_id,owner_id) VALUES(10,13,1)");
+  db.exec("INSERT INTO securities(trade_id,quantity) VALUES ('A', 1)");
+  assert.throws(() => db.exec("INSERT INTO securities(trade_id,quantity) VALUES ('A', 1)"), /UNIQUE/);
+
+  const stale = engine.spawn(1, 10, "drop");
+  const { approvals: [drop] } = await state(stale.id, "awaiting_approval");
+  assert.equal(drop.proposal.rowCount, 1);
+  db.exec("UPDATE securities SET quantity=2");
+  assert.throws(() => engine.decide(1, stale.id, drop.id, "approved"), { code: "sqlite_conflict" });
+  assert.equal(engine.get(1, stale.id).approvals[0].status, "pending");
+  engine.decide(1, stale.id, drop.id, "rejected");
+  await state(stale.id, "done");
+  assert.equal(db.prepare("SELECT quantity FROM securities").get().quantity, 2);
+
+  const fresh = engine.spawn(1, 10, "drop");
+  const { approvals: [approvedDrop] } = await state(fresh.id, "awaiting_approval");
+  engine.decide(1, fresh.id, approvedDrop.id, "approved");
+  await state(fresh.id, "done");
+  assert.equal(lookup(), undefined);
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='securities'").get(), undefined);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM audit_log WHERE action='sqlite_change'").get().n, 2);
+});
+
+test("table proposals accept typed definitions and reject protected names or SQL fragments", async (t) => {
+  const { tools } = fixture(t);
+  const creator = { type: "sqlite_table_creator", permission: "propose", name: "Create", scope: {} };
+  for (const name of ["users", "ledger_transactions", "sqlite_sequence", "lab_agents_settings", "x; DROP TABLE users"]) {
+    await assert.rejects(tools.run(creator, { ...managedTable, name }, { userId: 1 }),
+      ({ code }) => ["sqlite_conflict", "invalid_tool"].includes(code));
+  }
+  await assert.rejects(tools.run(creator, { ...managedTable, columns: [{ name: "test", type: "TEXT) AS SELECT" }] }),
+    { code: "invalid_tool" });
+  await assert.rejects(tools.run(creator, { ...managedTable, unique: [["trade_id", "missing"]] }), { code: "invalid_tool" });
 });
 
 const writerArgs = { path: "reports/snapshot.md", content: "# Daily report\n\nCafé sales were up.\n" };

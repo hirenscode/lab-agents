@@ -44,7 +44,7 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
       description={setup ? typeLabel(setup.type.id)[2] : "Choose a tool type or reuse a saved setup."}
       action={onBack && <Button onClick={onBack}>Back to agent</Button>} />
     <ErrorText message={error} />
-    {setup ? <ToolSetup key={setup.tool?.id ?? setup.type.id} {...setup} mounts={data.mounts} recipients={recipients} busy={busy}
+    {setup ? <ToolSetup key={setup.tool?.id ?? setup.type.id} {...setup} mounts={data.mounts} recipients={recipients} tables={data.sqliteTables} busy={busy}
       onSubmit={(name, scope) => save(setup.type, name, scope, setup.tool)} onCancel={() => { setError(""); setSetup(null); }} /> : <>
       <div className="toolbar">
         <div className="tool-search"><Input type="search" aria-label="Search tools" placeholder="Search tools" value={query}
@@ -66,7 +66,7 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
             </Status></div>
           <h3>{label}</h3><p>{description}</p>
           {type.setupHint && <small className="muted">{type.setupHint}</small>}
-          <div className="tool-footer"><small>{type.id === "agent_message" ? "One receiving agent" : type.id === "weather" ? "Open-Meteo only" : type.id === "web_search" ? "Brave Search" : group === "Data" ? "Named local ledger" : config ? group === "Web" ? "Allowed hostnames" : "Allowed folder" : "Static"}</small>
+          <div className="tool-footer"><small>{type.id === "agent_message" ? "One receiving agent" : type.id === "weather" ? "Open-Meteo only" : type.id === "web_search" ? "Brave Search" : type.scopeSchema.properties.tableId ? "One managed SQLite table" : type.scopeSchema.properties.ledger ? "Named local ledger" : config ? group === "Web" ? "Allowed hostnames" : "Allowed folder" : "Static"}</small>
             <Button disabled={busy || attached} onClick={() => start(type)}>{attached ? "Added" : config ? "Set up" : onUse ? "Add to agent" : "Save setup"}</Button></div>
         </Card>;
       })}</div> : <Card><Empty title="No matching tool types">Try a different search or category.</Empty></Card>}
@@ -75,7 +75,8 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
         <Card className="list-card">{saved.map((tool) => {
           const attached = selection.includes(tool.id);
           return <div className="list-row" key={tool.id}><div><strong>{tool.name}</strong>
-            <p>{tool.description || typeLabel(tool.type)[0]}</p></div>
+            <p>{tool.description || typeLabel(tool.type)[0]}</p>
+            {tool.scope.tableId !== undefined && <small className="muted">{data.sqliteTables.find(({ id }) => id === tool.scope.tableId)?.name ?? "Table unavailable"}</small>}</div>
             <div className="actions">
               <Button onClick={() => setSetup({ type: data.types.find(({ id }) => id === tool.type), tool })}>Edit limits</Button>
               {onUse && <Button disabled={attached} variant="primary" onClick={() => onUse(tool)}>{attached ? "Added" : "Add to agent"}</Button>}
@@ -85,13 +86,14 @@ export function ToolLibrary({ api, data, refresh, selection = [], onUse, onBack,
   </section>;
 }
 
-function ToolSetup({ type, tool, mounts, recipients, busy, onSubmit, onCancel }) {
+function ToolSetup({ type, tool, mounts, recipients, tables, busy, onSubmit, onCancel }) {
   const [name, setName] = useState(tool?.name ?? typeLabel(type.id)[0]);
   const [scope, setScope] = useState(tool?.scope ?? {});
   const properties = type.scopeSchema.properties;
   const choices = mounts.filter((mount) => type.permission !== "propose" || mount.mode === "write");
   const validScope = (!properties.mountId || choices.some(({ id }) => id === scope.mountId))
-    && (!properties.agentId || recipients.some(({ id }) => id === scope.agentId));
+    && (!properties.agentId || recipients.some(({ id }) => id === scope.agentId))
+    && (!properties.tableId || tables.some(({ id }) => id === scope.tableId));
   const { allowedDomains: _domains, ...initialScope } = scope;
   function submit(event) {
     event.preventDefault();
@@ -124,6 +126,12 @@ function ToolSetup({ type, tool, mounts, recipients, busy, onSubmit, onCancel })
           onChange={(agentId) => setScope({ ...scope, agentId })}
           options={recipients.map(({ id, name }) => ({ value: id, label: name }))} /></Field>
         {!recipients.length && <Notice>Enable Agent Aware on the receiving agent first.</Notice>}
+      </>}
+      {properties.tableId && <>
+        <Field label="SQLite table"><Choice value={scope.tableId} placeholder="Select a managed table"
+          onChange={(tableId) => setScope({ ...scope, tableId })}
+          options={tables.map(({ id, name }) => ({ value: id, label: name }))} /></Field>
+        {!tables.length && <Notice>Approve a table creation before setting up this tool.</Notice>}
       </>}
       {properties.ledger && <Field label="Ledger name" hint="Use the same name on the writer and reader to access the same ledger.">
         <Input name="ledger" required maxLength={48} pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)*"
