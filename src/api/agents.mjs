@@ -39,7 +39,7 @@ export function createAgentStore(database, brains, now) {
     const ifUnavailable = input.ifUnavailable ?? "fallback";
     if (!["wait", "skip", "fallback"].includes(ifUnavailable)) bad("Select a brain fallback policy");
     const roster = input.teamIds ?? existing?.config.teamIds ?? [];
-    if (!Array.isArray(roster) || roster.length > 8) bad("Choose up to eight teammates");
+    if (!Array.isArray(roster)) bad("Enter a list of teammates");
     const teamIds = [...new Set(roster.map(identifier))];
     for (const member of teamIds) {
       if (id === member) bad("An agent cannot be its own teammate");
@@ -50,12 +50,11 @@ export function createAgentStore(database, brains, now) {
     if (!Array.isArray(requestedSkills) || requestedSkills.length > 4) bad("Choose up to four saved skills");
     const skillIds = [...new Set(requestedSkills.map(identifier))];
     const requested = input.toolIds ?? [];
-    if (!Array.isArray(requested) || requested.length > 8) bad("Choose up to eight saved tools");
+    if (!Array.isArray(requested)) bad("Enter a list of saved tools");
     const ids = [...new Set(requested.map(identifier))];
     const select = database.prepare("SELECT id,type,permission FROM tool_instances WHERE id=? AND owner_id=?");
     const tools = ids.map((item) => select.get(item, ownerId));
     if (tools.some((tool) => !tool)) bad("Select tool instances you own");
-    if (tools.length + teamIds.length > 8) bad("Choose up to eight tools and teammates in total");
     assertToolMix(tools);
 
     if (transaction) database.exec("BEGIN IMMEDIATE");

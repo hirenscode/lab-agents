@@ -90,6 +90,25 @@ function fixture(t, initialScript, now) {
   };
 }
 
+test("a run exposes more than eight saved tools and a teammate to the model", async (t) => {
+  const savedTools = Array.from({ length: 9 }, (_, index) => index + 11);
+  const f = fixture(t, (agent, input) => {
+    assert.equal(agent, "Caller");
+    const names = input.tools.map(({ function: fn }) => fn.name);
+    for (const id of savedTools) assert.ok(names.includes(`tool_${id}`));
+    assert.ok(names.includes("tool_teammate_20"));
+    if (input.messages.at(-1).role !== "tool") return answer("", [call(savedTools.at(-1), {})]);
+    assert.ok(lastTool(input).utc);
+    return answer("I checked the time.");
+  });
+  f.profile(10, { task: "Check the time", teamIds: [20] });
+  f.awareness(20, "question");
+  for (const id of savedTools) f.addTool(id, 10, "datetime");
+  const run = f.engine.sendChat(1, 10, "What time is it?");
+  await f.waiting(run.id, "done");
+  assert.equal(f.engine.chat(1, 10)[0].reply, "I checked the time.");
+});
+
 test("a question runs the opted-in receiver on the same brain and returns its answer to the caller", async (t) => {
   let received = false;
   const f = fixture(t, (agent, input) => {

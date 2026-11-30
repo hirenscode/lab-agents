@@ -254,7 +254,6 @@ export function toolCapabilities(instances) {
 }
 
 export function assertToolMix(instances) {
-  if (instances.length > 8) throw invalid("An agent can use at most eight tools");
   const { web, files } = toolCapabilities(instances);
   if (web && files) {
     throw invalid("An agent cannot combine web access with file-changing tools");

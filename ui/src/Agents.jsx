@@ -155,7 +155,6 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
   };
   const team = data.agents.filter(({ id }) => id !== agent?.id &&
     (form.teamIds.includes(id) || agentAwareTrigger(data.triggers[id])?.enabled));
-  const teamSize = form.teamIds.length + form.toolIds.length;
   const skills = data.skills.filter(({ id, archived }) => !archived || form.skillIds.includes(id));
   const currentBrain = data.brains.find(({ id }) => String(id) === String(form.brainId));
   const matching = form.toolIds.map((id) => data.tools.find((tool) => tool.id === id)).filter(Boolean);
@@ -303,7 +302,7 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
         {team.map((member) => {
           const chosen = form.teamIds.includes(member.id);
           const enabled = agentAwareTrigger(data.triggers[member.id])?.enabled;
-          return <Checkbox className="team-member" key={member.id} checked={chosen} disabled={!chosen && teamSize >= 8}
+          return <Checkbox className="team-member" key={member.id} checked={chosen}
             onChange={(event) => set("teamIds", event.target.checked
               ? [...form.teamIds, member.id] : form.teamIds.filter((id) => id !== member.id))}
             label={<span><strong>{member.name}</strong>
@@ -329,7 +328,7 @@ export function AgentEditor({ agent, data, api, refresh, go }) {
       </Card>
       <Card className="panel">
         <div className="card-top"><h2>Tools for this agent</h2>
-          <Button variant="primary" onClick={() => setToolPanel(true)} disabled={teamSize >= 8}>
+          <Button variant="primary" onClick={() => setToolPanel(true)}>
             <Icon name="plus" size={16} aria-hidden="true" /> Add tool</Button></div>
         {matching.length ? <div className="agent-tools">{matching.map((tool) => <div className="list-row" key={tool.id}>
           <div><strong>{tool.name}</strong><p>{tool.description}</p></div><div className="actions">

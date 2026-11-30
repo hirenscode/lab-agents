@@ -42,7 +42,7 @@ test("tool registry exposes versioned types and validates scopes and arguments",
   assert.match(registry.definition({ ...tool("file_reader", fs), id: 3 }).function.description, /data\/docs/);
   await assert.rejects(registry.run(tool("file_reader", fs), { path: "letter.txt", extra: true }));
   assert.throws(() => assertToolMix([tool("web_fetch"), tool("file_mover", fs, "propose")]));
-  assert.throws(() => assertToolMix(Array.from({ length: 9 }, () => tool("datetime"))));
+  assert.doesNotThrow(() => assertToolMix(Array.from({ length: 9 }, () => tool("datetime"))));
 });
 
 test("static tools return the current time and data disk space", async (t) => {
