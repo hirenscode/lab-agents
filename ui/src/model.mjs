@@ -19,6 +19,34 @@ export const outcomeLabels = {
   skipped: "Skipped",
 };
 
+const effectTitles = {
+  sqlite_create_table: "Created table",
+  sqlite_drop_table: "Dropped table",
+  sqlite_insert: "Inserted row in",
+  sqlite_update: "Updated row",
+  sqlite_delete: "Deleted row",
+  file_create: "Created file",
+  file_update: "Updated file",
+  file_quarantine: "Quarantined",
+  reminder_schedule: "Scheduled follow-up",
+};
+
+export function formatEffectReceipt(effect) {
+  const verb = effectTitles[effect.kind] ?? (effect.kind.startsWith("personality_") ? "Updated" : effect.kind.replaceAll("_", " "));
+  const base = effect.objectRef && effect.kind !== "reminder_schedule" ? `${verb} ${effect.objectRef}` : verb;
+  const parts = [base];
+  if (effect.approvalId) parts.push(`approval #${effect.approvalId}`);
+  if (effect.status === "verified") parts.push("verified");
+  return parts.join(", ");
+}
+
+export function chatOutcomeWarning(outcome) {
+  if (outcome === "no_action") return "No action was taken — no database, file, or schedule changes were applied in this run.";
+  if (outcome === "unverified_claim") return "Unverified claim — this reply claimed changes that no tool receipt confirmed.";
+  if (outcome === "partial") return "Partial completion — some proposed changes were rejected or failed.";
+  return "";
+}
+
 export const typeInfo = {
   datetime: ["DateTime", "System", "Current date and time in a time zone."],
   disk_status: ["Disk Status", "System", "Free and total space on the app's data volume."],

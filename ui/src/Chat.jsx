@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { TextArea } from "@hirenscode/hexagon-ui";
 import { PendingApproval } from "./Approvals.jsx";
-import { Button, Card, Choice, Empty, ErrorText, Field, Heading, Status, Loading, Link } from "./common.jsx";
+import { Button, Card, Choice, Empty, ErrorText, Field, Heading, ReceiptChip, Status, Warning, Loading, Link } from "./common.jsx";
 import { MarkdownAnswer } from "./log-output.mjs";
-import { activeStates, agentAwareTrigger, runLabels } from "./model.mjs";
+import { activeStates, agentAwareTrigger, chatOutcomeWarning, outcomeLabels, runLabels } from "./model.mjs";
 
 const chatDateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
@@ -127,7 +127,13 @@ export function AgentChat({ agent, api, data, go, inbox, refreshApprovals }) {
                   {delegation.mode === "task" ? "Delegated to " : "Asked "}
                   <Link href={`#runs/${delegation.id}`}>{delegation.name}</Link>
                   {delegation.state === "awaiting_approval" && ` · ${runLabels[delegation.state]}`}
+                  {delegation.mode === "task" && delegation.state === "done" && delegation.outcome && ` · ${outcomeLabels[delegation.outcome] ?? delegation.outcome}`}
                 </p>)}
+                {turn.effects?.some(({ status }) => status === "applied" || status === "verified") && <div className="chat-receipts" aria-label="Verified receipts">
+                  {turn.effects.filter(({ status }) => status === "applied" || status === "verified").map((effect) =>
+                    <ReceiptChip key={effect.id} effect={effect} />)}
+                </div>}
+                {turn.state === "done" && <Warning message={chatOutcomeWarning(turn.outcome)} />}
                 {turn.reply ? <MarkdownAnswer text={turn.reply} label={`Reply from ${agent.name}`} />
                   : turn.error ? <p className="muted">{turn.error}</p>
                     : turn.state === "done" && <p className="muted">This run finished without a reply.</p>}

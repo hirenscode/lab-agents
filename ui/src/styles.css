@@ -225,6 +225,8 @@ label:has(> input[type="checkbox"]:focus-visible), label:has(> input[type="radio
 .chat-time { color: var(--muted); font-size: var(--font-size-xs); }
 .chat-meta a, .chat-delegation { font-size: var(--font-size-sm); }
 .chat-delegation { margin: 6px 0; color: var(--muted); }
+.chat-receipts { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.warning-strip { margin: 8px 0; }
 .chat-message .completed-answer { margin-top: 8px; }
 .chat-composer { display: grid; gap: 8px; margin-top: 12px; }
 .chat-composer button[type="submit"] { justify-self: end; }

@@ -3,7 +3,7 @@ import {
   Accordion, AccordionPanel, Alert, Badge, Button as HexButton, Card as HexCard,
   Dropdown, DropdownItem, EmptyState, FormField, Icon, Modal, NavItem, Spinner, useDesignTokens,
 } from "@hirenscode/hexagon-ui";
-import { outcomeLabels, runLabels } from "./model.mjs";
+import { formatEffectReceipt, outcomeLabels, runLabels } from "./model.mjs";
 
 const buttonVariants = { primary: "filled", secondary: "outline", danger: "filled", plain: "text" };
 
@@ -38,6 +38,12 @@ export function Outcome({ outcome }) {
   if (!outcome) return null;
   return <Badge size="medium" variant="subtle" color={outcomeTones[outcome] ?? "carbonGray"} className="status outcome-badge">
     {outcomeLabels[outcome] ?? outcome}
+  </Badge>;
+}
+
+export function ReceiptChip({ effect }) {
+  return <Badge size="small" variant="subtle" color="success" className="receipt-chip">
+    ✓ {formatEffectReceipt(effect)}
   </Badge>;
 }
 
@@ -98,6 +104,11 @@ export function Notice({ children }) {
 export function ErrorText({ message }) {
   const { theme } = useDesignTokens();
   return message ? <Alert theme={theme} type="error" message={message} role="alert" className="error" /> : null;
+}
+
+export function Warning({ message }) {
+  const { theme } = useDesignTokens();
+  return message ? <Alert theme={theme} type="warning" message={message} role="status" className="warning-strip" /> : null;
 }
 
 export function Empty({ title, children, action }) {

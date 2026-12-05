@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { buildServer } from "../src/server.mjs";
 import { loadConfig } from "../src/config.mjs";
 import { consoleTokens as designTokens, themeVariables } from "../ui/src/theme.mjs";
-import { chatAgent, latestRun, makeTrigger, triggerLabel } from "../ui/src/model.mjs";
+import { chatAgent, chatOutcomeWarning, formatEffectReceipt, latestRun, makeTrigger, triggerLabel } from "../ui/src/model.mjs";
 
 test("the console serves its HTML and hashed bundles with local-only page policy", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "lab-ui-"));
@@ -76,6 +76,13 @@ test("console uses the active run and converts user form values into trigger API
     kind: "interval", spec: { minutes: 30, catchUp: "skip" },
   });
   assert.equal(triggerLabel({ enabled: true, kind: "interval", spec: { minutes: 30 } }), "Every 30 min");
+  assert.equal(formatEffectReceipt({ kind: "sqlite_create_table", objectRef: "securities_tx", approvalId: 42, status: "applied" }),
+    "Created table securities_tx, approval #42");
+  assert.equal(formatEffectReceipt({ kind: "file_update", objectRef: "vault/budget.md", approvalId: 7, status: "verified" }),
+    "Updated file vault/budget.md, approval #7, verified");
+  assert.match(chatOutcomeWarning("no_action"), /No action was taken/);
+  assert.equal(chatOutcomeWarning("completed"), "");
+  assert.equal(chatOutcomeWarning("answered"), "");
 });
 
 test("chat opens the sole Executive Assistant by name or description and honors explicit agent links", () => {
