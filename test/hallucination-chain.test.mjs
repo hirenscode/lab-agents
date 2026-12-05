@@ -129,3 +129,144 @@ test("toolless DBA still answers questions and advertises real actions once equi
   const dbaTool = seen.get("CFO").tools.find(({ function: fn }) => fn.name === "tool_teammate_30");
   assert.match(dbaTool.function.description, /Accepts: both\. Actions: SQLite Table Creator\./);
 });
+
+test("even with task gate disabled, a text-only DBA claim records zero effects and outcome no_action", async (t) => {
+  const { database, engine } = chain(t, { gateTasks: false });
+  const turn = engine.sendChat(1, 10, "Create the securities_tx table");
+  await waitFor(() => engine.get(1, turn.id).state === "done");
+  const runs = database.prepare("SELECT id, agent_id, outcome FROM runs ORDER BY id").all();
+  assert.deepEqual(runs.map(({ agent_id, outcome }) => [agent_id, outcome]), [
+    [10, "no_action"],
+    [20, "no_action"],
+    [30, "no_action"],
+  ]);
+  for (const { id } of runs) assert.deepEqual(engine.get(1, id).effects, []);
+  const doneEvent = engine.events(1, runs[2].id).find(({ kind }) => kind === "done");
+  assert.equal(doneEvent.payload.outcome, "no_action");
+});
+
+test("run_effects and code-computed outcomes cover completed, awaiting_approval, partial, answered, failed, and skipped", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "lab-outcomes-"));
+  const pathGuard = createPathGuard([]);
+  const filename = join(dir, "outcomes.sqlite");
+  let database = openDatabase(filename);
+  let tools = createToolRegistry({ pathGuard, dataDir: dir, database });
+  database.exec(`
+    INSERT INTO users(id,dsm_username,role,created_at) VALUES(1,'one','user','now');
+    INSERT INTO agents(id,owner_id,name,config_json,created_at) VALUES
+      (10,1,'DBA','{"task":"Manage tables"}','now'),
+      (20,1,'Skipper','{"task":"Skip when offline","ifUnavailable":"skip"}','now');
+    INSERT INTO tool_instances(id,owner_id,type,name,scope_json,permission,created_at) VALUES
+      (1,1,'sqlite_table_creator','Table Creator','{}','propose','now'),
+      (2,1,'datetime','Clock','{}','read','now');
+    INSERT INTO agent_tools(agent_id,tool_instance_id,owner_id) VALUES(10,1,1),(10,2,1);
+    INSERT INTO brains(id,name,url,priority) VALUES(1,'Scripted','http://127.0.0.1:11500',1);
+  `);
+  let brainAvailable = true;
+  let script = () => ({ content: "Done." });
+  const brains = { async select() {
+    if (!brainAvailable) return null;
+    return { brain: { id: 1 }, model: scriptedModel, client: {
+      async chat(input) { return { message: await script(input), usage: { prompt: 2, output: 4 } }; },
+    } };
+  } };
+  let engine = createRunEngine(database, { pathGuard, tools, brains });
+  t.after(async () => {
+    await engine.close();
+    database.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  // 1. Proposed -> awaiting_approval -> survive restart -> approved -> completed
+  script = ({ messages }) => messages.at(-1).role === "tool"
+    ? { content: "Created table securities_tx." }
+    : { content: "", tool_calls: [{ function: { name: "tool_1", arguments: { name: "securities_tx", columns: [{ name: "asset", type: "TEXT" }] } } }] };
+  const created = engine.sendChat(1, 10, "Create securities_tx");
+  const paused = await waitFor(() => {
+    const run = engine.get(1, created.id);
+    return run.state === "awaiting_approval" && run;
+  });
+  assert.equal(paused.outcome, "awaiting_approval");
+  assert.equal(paused.effects.length, 1);
+  assert.equal(paused.effects[0].kind, "sqlite_create_table");
+  assert.equal(paused.effects[0].objectRef, "securities_tx");
+  assert.equal(paused.effects[0].status, "proposed");
+
+  await engine.close();
+  database.close();
+  database = openDatabase(filename);
+  tools = createToolRegistry({ pathGuard, dataDir: dir, database });
+  engine = createRunEngine(database, { pathGuard, tools, brains });
+  engine.start();
+  assert.equal(engine.get(1, created.id).effects[0].status, "proposed");
+
+  engine.decide(1, created.id, paused.approvals[0].id, "approved");
+  const completed = await waitFor(() => {
+    const run = engine.get(1, created.id);
+    return run.state === "done" && run;
+  });
+  assert.equal(completed.outcome, "completed");
+  assert.equal(completed.effects[0].status, "applied");
+
+  // 2. Partial: first table approved, second table rejected in the same run
+  let step = 0;
+  script = () => {
+    step++;
+    if (step === 1) return { content: "", tool_calls: [{ function: { name: "tool_1", arguments: { name: "operating_tx", columns: [{ name: "memo", type: "TEXT" }] } } }] };
+    if (step === 2) return { content: "", tool_calls: [{ function: { name: "tool_1", arguments: { name: "extra_tx", columns: [{ name: "memo", type: "TEXT" }] } } }] };
+    return { content: "Finished with one approved and one rejected." };
+  };
+  const partialRun = engine.sendChat(1, 10, "Create operating_tx and extra_tx");
+  const firstApproval = await waitFor(() => {
+    const run = engine.get(1, partialRun.id);
+    return run.state === "awaiting_approval" && run.approvals.at(-1);
+  });
+  engine.decide(1, partialRun.id, firstApproval.id, "approved");
+  const secondApproval = await waitFor(() => {
+    const run = engine.get(1, partialRun.id);
+    return run.state === "awaiting_approval" && run.approvals.length === 2 && run.approvals.at(-1);
+  });
+  engine.decide(1, partialRun.id, secondApproval.id, "rejected");
+  const partialDone = await waitFor(() => {
+    const run = engine.get(1, partialRun.id);
+    return run.state === "done" && run;
+  });
+  assert.equal(partialDone.outcome, "partial");
+  assert.deepEqual(partialDone.effects.map(({ status }) => status), ["applied", "rejected"]);
+
+  // 3. Answered: read-only chat question using DateTime tool
+  script = ({ messages }) => messages.at(-1).role === "tool"
+    ? { content: "Checked the current UTC time." }
+    : { content: "", tool_calls: [{ function: { name: "tool_2", arguments: {} } }] };
+  const questionRun = engine.sendChat(1, 10, "What time is it?");
+  const answeredDone = await waitFor(() => {
+    const run = engine.get(1, questionRun.id);
+    return run.state === "done" && run;
+  });
+  assert.equal(answeredDone.outcome, "answered");
+  assert.deepEqual(answeredDone.effects, []);
+
+  // 4. Failed: scheduled reminder cancelled when run subsequently fails
+  let remindStep = 0;
+  script = () => {
+    remindStep++;
+    if (remindStep === 1) return { content: "", tool_calls: [{ function: { name: "self_reminder", arguments: { task: "Follow up later", delay_minutes: 5 } } }] };
+    throw new Error("boom");
+  };
+  const failingRun = engine.spawn(1, 10, "Schedule then fail");
+  const failedDone = await waitFor(() => {
+    const run = engine.get(1, failingRun.id);
+    return run.state === "failed" && run;
+  });
+  assert.equal(failedDone.outcome, "failed");
+  assert.equal(failedDone.effects[0].status, "rejected");
+
+  // 5. Skipped: brain unavailable with skip policy
+  brainAvailable = false;
+  const skippedRun = engine.spawn(1, 20, "Run if brain is online");
+  const skippedDone = await waitFor(() => {
+    const run = engine.get(1, skippedRun.id);
+    return run.state === "done" && run;
+  });
+  assert.equal(skippedDone.outcome, "skipped");
+});

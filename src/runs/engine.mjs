@@ -8,6 +8,7 @@ import { applySqliteTableProposal, sqliteApprovalTools } from "../tools/sqlite-t
 import { assertToolMix, describeActionTools, toolCapabilities } from "../tools/registry.mjs";
 import { createApprovalInbox } from "./approval-inbox.mjs";
 import { createAgentChat } from "./chat.mjs";
+import { createRunEffects } from "./effects.mjs";
 import { energySettings, trimMessages } from "./energy.mjs";
 import { agentMessageError, createAgentMessages, maxAgentMessageHops, messageTools, receivingAgent } from "./agent-messages.mjs";
 import { createReminders, reminderTool } from "../triggers/reminders.mjs";
@@ -50,6 +51,7 @@ export function createRunEngine(database, {
   const messages = createAgentMessages(database, { gateTasks });
   const chat = createAgentChat(database);
   const approvalInbox = createApprovalInbox(database);
+  const effects = createRunEffects(database, now);
   const reminders = createReminders(database, now);
   const cancelUnstarted = database.prepare(`
     UPDATE triggers SET enabled=0,next_run_at=NULL WHERE kind='once' AND enabled=1
@@ -114,10 +116,15 @@ export function createRunEngine(database, {
 
   function state(runId, next, payload = {}) {
     if (terminal.has(read(runId).state)) return;
-    database.prepare("UPDATE runs SET state=?, ended_at=?, error=? WHERE id=?")
-      .run(next, terminal.has(next) ? time() : null, payload.error ?? null, runId);
-    event(runId, next, payload);
-    if (next === "failed" || next === "killed") cancelUnstarted.run(runId);
+    if (next === "failed" || next === "killed") {
+      cancelUnstarted.run(runId);
+      effects.cancelUnstartedReminders(runId);
+    }
+    const outcome = effects.computeOutcome(runId, { nextState: next, skipped: payload.skipped === true });
+    const eventPayload = next === "done" && outcome ? { ...payload, outcome } : payload;
+    database.prepare("UPDATE runs SET state=?, outcome=?, ended_at=?, error=? WHERE id=?")
+      .run(next, outcome, terminal.has(next) ? time() : null, payload.error ?? null, runId);
+    event(runId, next, eventPayload);
     if (terminal.has(next)) {
       const parent = messages.incoming(runId)?.parent_run_id;
       if (parent) {
@@ -264,6 +271,7 @@ export function createRunEngine(database, {
         state(runId, "awaiting_approval", { approvalId, error: failure });
       } else {
         database.prepare("UPDATE approvals SET status='approved',decided_at=? WHERE id=?").run(time(), approvalId);
+        effects.setApprovalStatus(approvalId, "applied", result);
         checkpoint.toolResults.push(toolMessage(approvalTool, { decision: "approved", automatic: true, ...result }));
         delete checkpoint.approvalId;
         delete checkpoint.approvalTool;
@@ -288,7 +296,10 @@ export function createRunEngine(database, {
       if (agent.canRemind && call?.name === reminderTool.function.name) {
         try {
           const args = typeof call.arguments === "string" ? JSON.parse(call.arguments) : call.arguments;
-          result = reminders.schedule(agent.id, runId, agent.queueRoot, args, (payload) => event(runId, "reminder_scheduled", payload));
+          result = reminders.schedule(agent.id, runId, agent.queueRoot, args, (payload) => {
+            effects.recordReminder(runId, payload);
+            event(runId, "reminder_scheduled", payload);
+          });
         } catch (error) {
           if (!(error instanceof SafetyError || error instanceof SyntaxError)) throw error;
           result = { error: error instanceof SafetyError ? error.message : "Invalid reminder arguments." };
@@ -357,6 +368,7 @@ export function createRunEngine(database, {
             .run(runId, JSON.stringify(proposal), Number(automatic));
           checkpoint.approvalId = Number(inserted.lastInsertRowid);
           checkpoint.approvalTool = call.name;
+          effects.propose(runId, checkpoint.approvalId, proposal);
           if (automatic) checkpoint.automaticWrite = true;
           save(runId, checkpoint);
           if (!automatic) state(runId, "awaiting_approval", { approvalId: checkpoint.approvalId });
@@ -537,7 +549,7 @@ export function createRunEngine(database, {
         save(runId, checkpoint);
         if (!checkpoint.pending) {
           personality?.complete?.(read(runId), message.content);
-          state(runId, "done", { result: String(message.content ?? "").slice(0, 4000) });
+          state(runId, "done", { result: String(message.content ?? "").slice(0, 3900) });
           return;
         }
       }
@@ -567,6 +579,7 @@ export function createRunEngine(database, {
     if (!row || row.owner_id !== userId) reject("not_found", "Run was not found");
     const { resume_json, tokens_json, ...visible } = row;
     return { ...visible, tokens: JSON.parse(tokens_json), queuePosition: queuePosition(id),
+      effects: effects.list(id),
       approvals: database.prepare(`
         SELECT a.id,a.status,a.proposal_json,a.decided_at,a.automatic,EXISTS(
           SELECT 1 FROM audit_log l WHERE l.user_id=? AND l.action='quarantine_restore'
@@ -591,7 +604,7 @@ export function createRunEngine(database, {
 
   return {
     start() {
-      database.exec("UPDATE runs SET state='queued' WHERE state='running'");
+      database.exec("UPDATE runs SET state='queued', outcome=NULL WHERE state='running'");
       resumeWaiting();
     },
     async close() {
@@ -696,7 +709,10 @@ export function createRunEngine(database, {
             result.sqlite = proposal.kind === "sqlite_change_row"
               ? applySqliteRowProposal(database, userId, proposal)
               : applySqliteTableProposal(database, userId, proposal, now);
+            effects.setApprovalStatus(approvalId, "applied", result.sqlite);
             recordAudit(database, { userId, runId, action: "sqlite_change", approvalId }, now);
+          } else {
+            effects.setApprovalStatus(approvalId, "rejected");
           }
           saveApprovalResult(runId, saved, result, approvalId);
           database.exec("COMMIT");
@@ -707,28 +723,39 @@ export function createRunEngine(database, {
         database.exec("BEGIN IMMEDIATE");
         try {
           recordApprovalDecision(userId, runId, approvalId, decision, allowFutureUpdates);
+          effects.setApprovalStatus(approvalId, decision === "approved" ? "approved" : "rejected");
           database.exec("COMMIT");
         } catch (error) { database.exec("ROLLBACK"); throw error; }
       }
       const result = { decision };
       if (decision === "approved") {
-        const agent = agentWithTools(database, userId, run.agent_id);
-        if (approval.proposal.kind === "quarantine") {
-          const config = agent.tools.find((tool) => tool.id === approval.proposal.toolInstanceId && tool.type === "file_mover");
-          if (!config) reject("invalid_approval", "The tool scope is no longer available");
-          moveToQuarantine({ database, pathGuard, scope: config.scope, permission: config.permission, approvalId, userId, now });
-        } else if (approval.proposal.kind === "file_write") {
-          Object.assign(result, applyApprovedFile(runId, agent, approval.proposal, approvalId, {
-            allowFutureUpdates: allowFutureUpdates || approval.proposal.allowFutureUpdates === true,
-          }));
-        } else if (approval.proposal.kind === "personality" && personality?.applyProposal) {
-          const ownMemory = approval.proposal.selfMemory === true && approval.proposal.name === "memory";
-          if (!ownMemory && !agent.tools.some((tool) => tool.id === approval.proposal.toolInstanceId && tool.type === "personality_proposal")) {
-            reject("invalid_approval", "The proposal tool is no longer attached");
+        try {
+          const agent = agentWithTools(database, userId, run.agent_id);
+          let detail = null;
+          if (approval.proposal.kind === "quarantine") {
+            const config = agent.tools.find((tool) => tool.id === approval.proposal.toolInstanceId && tool.type === "file_mover");
+            if (!config) reject("invalid_approval", "The tool scope is no longer available");
+            moveToQuarantine({ database, pathGuard, scope: config.scope, permission: config.permission, approvalId, userId, now });
+            detail = { entryId: approval.proposal.entryId, path: approval.proposal.path };
+          } else if (approval.proposal.kind === "file_write") {
+            detail = applyApprovedFile(runId, agent, approval.proposal, approvalId, {
+              allowFutureUpdates: allowFutureUpdates || approval.proposal.allowFutureUpdates === true,
+            });
+            Object.assign(result, detail);
+          } else if (approval.proposal.kind === "personality" && personality?.applyProposal) {
+            const ownMemory = approval.proposal.selfMemory === true && approval.proposal.name === "memory";
+            if (!ownMemory && !agent.tools.some((tool) => tool.id === approval.proposal.toolInstanceId && tool.type === "personality_proposal")) {
+              reject("invalid_approval", "The proposal tool is no longer attached");
+            }
+            personality.applyProposal(agent, approval.proposal, approvalId);
+            detail = { file: `${approval.proposal.name}.md` };
+          } else {
+            reject("invalid_approval", "Proposal type is unavailable");
           }
-          personality.applyProposal(agent, approval.proposal, approvalId);
-        } else {
-          reject("invalid_approval", "Proposal type is unavailable");
+          effects.setApprovalStatus(approvalId, "applied", detail);
+        } catch (error) {
+          effects.setApprovalStatus(approvalId, "failed", { error: error instanceof SafetyError ? error.message : "Apply failed" });
+          throw error;
         }
       }
       saveApprovalResult(runId, saved, result, approvalId);

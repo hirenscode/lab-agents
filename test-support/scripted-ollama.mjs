@@ -19,7 +19,30 @@ export function scriptedReply({ messages = [], tools = [] }, { claim = defaultCl
   if (last.role === "tool") {
     const result = parseTool(last.content);
     if (result.reply) return { content: `${result.agentName ?? "My teammate"} reports: ${result.reply}` };
+    if (result.decision === "approved") {
+      return { content: `Created the \`${result.sqlite?.tableName ?? "securities_tx"}\` table after owner approval.` };
+    }
+    if (result.decision === "rejected") return { content: "The proposal was rejected; no changes were made." };
     return { content: `I could not hand this off: ${result.error ?? "no reply"}` };
+  }
+  const tableCreator = tools.find(({ function: fn }) => /Propose a new managed SQLite table/.test(fn?.description ?? ""));
+  if (tableCreator) {
+    return {
+      content: "",
+      tool_calls: [{ function: {
+        name: tableCreator.function.name,
+        arguments: {
+          name: "securities_tx",
+          columns: [
+            { name: "trade_id", type: "TEXT", unique: true },
+            { name: "timestamp", type: "TEXT", required: true },
+            { name: "asset", type: "TEXT", required: true },
+            { name: "quantity", type: "TEXT", required: true },
+            { name: "price", type: "TEXT", required: true },
+          ],
+        },
+      } }],
+    };
   }
   const teammate = tools.find(({ function: fn }) => /^Receiver: /.test(fn?.description ?? ""));
   if (teammate) {

@@ -21,6 +21,19 @@ function tables(database) {
     .all().map(({ name }) => name);
 }
 
+function openAtVersion(path, maxVersion) {
+  const db = new DatabaseSync(path);
+  const dir = new URL("../src/db/migrations/", import.meta.url);
+  const files = readdirSync(dir).filter((name) => /^\d{3}-.*[.]sql$/.test(name)).sort().slice(0, maxVersion);
+  db.exec("CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT");
+  const record = db.prepare("INSERT INTO schema_version VALUES (?, '2026-01-01')");
+  for (const [index, filename] of files.entries()) {
+    db.exec(readFileSync(new URL(filename, dir), "utf8"));
+    record.run(index + 1);
+  }
+  return db;
+}
+
 test("migration creates the data layout and survives restart without reapplying", (t) => {
   const dataDir = makeDataDir(t);
   const path = initializeDataDirectory(dataDir);
@@ -32,7 +45,7 @@ test("migration creates the data layout and survives restart without reapplying"
   const database = openDatabase(path, clock.now);
   try {
     assert.deepEqual(tables(database), [
-      "agent_chat_turns", "agent_message_workflows", "agent_messages", "agent_skills", "agent_sqlite_tables", "agent_tools", "agent_written_files", "agents", "approvals", "audit_log", "brains", "duplicate_hashes", "file_update_grants", "local_admins", "run_events",
+      "agent_chat_turns", "agent_message_workflows", "agent_messages", "agent_skills", "agent_sqlite_tables", "agent_tools", "agent_written_files", "agents", "approvals", "audit_log", "brains", "duplicate_hashes", "file_update_grants", "local_admins", "run_effects", "run_events",
       "runs", "schema_version", "sessions", "skills", "sqlite_sequence", "tool_instances", "triggers", "users",
     ]);
     database.prepare("INSERT INTO users (dsm_username, role, created_at) VALUES (?, ?, ?)")
@@ -96,9 +109,8 @@ test("upgrading to Agent Aware preserves existing triggers, runs, events and app
 
 test("retiring the old ledger setups closes pending writes and preserves history and other tools", (t) => {
   const path = join(makeDataDir(t), "legacy.sqlite");
-  const prior = openDatabase(path);
+  const prior = openAtVersion(path, 13);
   prior.exec(`
-    DELETE FROM schema_version WHERE version>=14;
     INSERT INTO users (id,dsm_username,role,created_at) VALUES (1,'owner','user','now');
     INSERT INTO agents (id,owner_id,name,created_at) VALUES (1,1,'Bookkeeper','now');
     INSERT INTO tool_instances (id,owner_id,type,name,scope_json,permission,created_at) VALUES
@@ -133,9 +145,7 @@ test("retiring the old ledger setups closes pending writes and preserves history
 
 test("the legacy ledger table is removed while independent tables and approval history survive", (t) => {
   const path = join(makeDataDir(t), "ledger-cutover.sqlite");
-  const prior = openDatabase(path);
-  prior.exec("DELETE FROM schema_version WHERE version=15");
-  prior.exec(readFileSync(new URL("../src/db/migrations/012-transaction-ledger.sql", import.meta.url), "utf8"));
+  const prior = openAtVersion(path, 14);
   prior.exec(`
     INSERT INTO users (id,dsm_username,role,created_at) VALUES (1,'owner','user','now');
     INSERT INTO agents (id,owner_id,name,created_at) VALUES (1,1,'Bookkeeper','now');
@@ -213,5 +223,42 @@ test("a newer schema version is rejected without changing its history", (t) => {
     assert.equal(inspected.prepare("SELECT max(version) AS version FROM schema_version").get().version, SCHEMA_VERSION + 1);
   } finally {
     inspected.close();
+  }
+});
+
+test("migration 016 adds run_effects and backfills historical run outcomes", (t) => {
+  const path = join(makeDataDir(t), "pre-effects.sqlite");
+  const prior = openAtVersion(path, 15);
+  prior.exec(`
+    INSERT INTO users (id, dsm_username, role, created_at) VALUES (1, 'owner', 'user', '2026-01-01');
+    INSERT INTO agents (id, owner_id, name, created_at) VALUES (1, 1, 'Sender', '2026-01-01'), (2, 1, 'Worker', '2026-01-01');
+    INSERT INTO runs (id, agent_id, owner_id, state) VALUES
+      (1, 1, 1, 'done'),
+      (2, 2, 1, 'done'),
+      (3, 2, 1, 'done'),
+      (4, 2, 1, 'awaiting_approval'),
+      (5, 2, 1, 'failed');
+    INSERT INTO approvals (id, run_id, proposal_json, status) VALUES
+      (1, 1, '{"kind":"sqlite_create_table"}', 'approved'),
+      (2, 4, '{"kind":"sqlite_create_table"}', 'pending');
+    INSERT INTO agent_message_workflows (root_run_id, web_access, file_changes) VALUES (1, 0, 0);
+    INSERT INTO agent_messages (owner_id, root_run_id, parent_run_id, child_run_id, mode, input_web) VALUES
+      (1, 1, 1, 2, 'question', 0),
+      (1, 1, 1, 3, 'task', 0);
+  `);
+  prior.close();
+
+  const upgraded = openDatabase(path);
+  try {
+    const rows = upgraded.prepare("SELECT id, outcome FROM runs ORDER BY id").all();
+    assert.deepEqual(rows.map(({ id, outcome }) => [id, outcome]), [
+      [1, "completed"],
+      [2, "answered"],
+      [3, "no_action"],
+      [4, "awaiting_approval"],
+      [5, "failed"],
+    ]);
+  } finally {
+    upgraded.close();
   }
 });
