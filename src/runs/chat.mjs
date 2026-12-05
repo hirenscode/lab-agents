@@ -1,8 +1,11 @@
+import { createSubtreeEffectsQuery } from "./effects.mjs";
+
 const terminal = new Set(["done", "failed", "killed"]);
 
 export function createAgentChat(database) {
+  const subtreeEffects = createSubtreeEffectsQuery(database);
   const turns = database.prepare(`
-    SELECT r.id, r.state, r.task, r.error, r.resume_json, r.created_at, r.ended_at
+    SELECT r.id, r.state, r.outcome, r.task, r.error, r.resume_json, r.created_at, r.ended_at
     FROM agent_chat_turns c JOIN runs r ON r.id=c.run_id
     WHERE c.owner_id=? AND c.agent_id=?
     ORDER BY c.run_id DESC LIMIT ?
@@ -14,7 +17,7 @@ export function createAgentChat(database) {
     ORDER BY c.run_id DESC LIMIT 4
   `);
   const delegated = database.prepare(`
-    SELECT r.id, a.name, r.state, m.mode
+    SELECT r.id, a.name, r.state, r.outcome, m.mode
     FROM agent_messages m JOIN runs r ON r.id=m.child_run_id JOIN agents a ON a.id=r.agent_id
     WHERE m.parent_run_id=? AND m.owner_id=? ORDER BY m.id
   `);
@@ -71,8 +74,10 @@ export function createAgentChat(database) {
         const reply = row.state === "done" ? answer(row).reply : "";
         const reminders = remindersFor.all(owner, agent, row.id).map(followUp);
         return {
-          id: row.id, state: row.state, message: row.task, error: row.error, reply,
+          id: row.id, state: row.state, outcome: row.outcome ?? null,
+          message: row.task, error: row.error, reply,
           sentAt: row.created_at, repliedAt: reply ? row.ended_at : null,
+          effects: subtreeEffects(row.id),
           delegations: delegated.all(row.id, owner),
           ...(reminders.length && { reminders, reminder: reminders[0] }),
         };

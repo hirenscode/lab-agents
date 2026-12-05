@@ -18,6 +18,12 @@ export function scriptedReply({ messages = [], tools = [] }, { claim = defaultCl
   const last = messages.at(-1) ?? {};
   if (last.role === "tool") {
     const result = parseTool(last.content);
+    if (result.verified === false) {
+      const detail = /^I could not|took no verified action|reports no action/i.test(result.reply ?? "")
+        ? result.reply
+        : (result.note ?? "no changes were applied.");
+      return { content: `${result.agentName ?? "My teammate"} reports no action (${result.outcome ?? "unverified"}): ${detail}` };
+    }
     if (result.reply) return { content: `${result.agentName ?? "My teammate"} reports: ${result.reply}` };
     if (result.decision === "approved") {
       return { content: `Created the \`${result.sqlite?.tableName ?? "securities_tx"}\` table after owner approval.` };

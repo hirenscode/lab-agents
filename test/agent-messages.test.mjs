@@ -120,7 +120,12 @@ test("a question runs the opted-in receiver on the same brain and returns its an
       return answer("A useful answer");
     }
     if (input.messages.at(-1).role === "tool") {
-      assert.equal(lastTool(input).reply, "A useful answer");
+      const receivedReply = lastTool(input);
+      assert.equal(receivedReply.reply, "A useful answer");
+      assert.equal(receivedReply.outcome, "answered");
+      assert.equal(receivedReply.verified, true);
+      assert.deepEqual(receivedReply.effects, []);
+      assert.equal(receivedReply.note, undefined);
       return answer("Received the answer");
     }
     assert.match(input.tools[0].function.description, /Receiver: Receiver/);
@@ -151,7 +156,15 @@ test("a question runs the opted-in receiver on the same brain and returns its an
 test("a delegated task waits for the receiving agent's normal approval before replying", async (t) => {
   const f = fixture(t, (agent, input) => {
     if (input.messages.at(-1).role === "tool") {
-      if (agent === "Caller") assert.equal(lastTool(input).reply, "Moved with approval");
+      if (agent === "Caller") {
+        const result = lastTool(input);
+        assert.equal(result.reply, "Moved with approval");
+        assert.equal(result.outcome, "completed");
+        assert.equal(result.verified, true);
+        assert.equal(result.effects.length, 1);
+        assert.equal(result.effects[0].kind, "file_quarantine");
+        assert.equal(result.effects[0].status, "applied");
+      }
       return answer(agent === "Caller" ? "Task reply received" : "Moved with approval");
     }
     return agent === "Caller"
@@ -180,6 +193,10 @@ test("a delegated task waits for the receiving agent's normal approval before re
   f.engine.decide(1, child.id, child.approvals[0].id, "approved");
   await f.waiting(parent.id, "done");
   assert.equal(existsSync(source), false);
+  const [chatTurn] = f.engine.chat(1, 10);
+  assert.equal(chatTurn.outcome, "completed");
+  assert.equal(chatTurn.effects.length, 1);
+  assert.equal(chatTurn.delegations[0].outcome, "completed");
 });
 
 test("waiting callers resume after restart without creating another delivery", async (t) => {

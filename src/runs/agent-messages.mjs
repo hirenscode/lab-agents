@@ -1,5 +1,6 @@
 import { SafetyError } from "../errors.mjs";
 import { describeActionTools, toolCapabilities } from "../tools/registry.mjs";
+import { createSubtreeEffectsQuery } from "./effects.mjs";
 
 export const maxAgentMessageHops = 4;
 const maxMessages = 12;
@@ -41,10 +42,11 @@ export function createAgentMessages(database, { gateTasks = true } = {}) {
     WHERE m.child_run_id=?
   `);
   const byMessage = database.prepare(`
-    SELECT m.*, r.state, r.resume_json, a.name AS receiverName FROM agent_messages m
+    SELECT m.*, r.state, r.outcome, r.resume_json, a.name AS receiverName FROM agent_messages m
       JOIN runs r ON r.id=m.child_run_id JOIN agents a ON a.id=r.agent_id
     WHERE m.id=? AND m.parent_run_id=?
   `);
+  const subtreeEffects = createSubtreeEffectsQuery(database);
   const exchanges = database.prepare(`
     SELECT m.id, m.mode, p.id AS senderRunId, a.name AS senderName,
       r.id AS receiverRunId, b.name AS receiverName, r.task AS message, r.state, r.resume_json
@@ -245,8 +247,21 @@ export function createAgentMessages(database, { gateTasks = true } = {}) {
       if (!row) deny("The agent message is no longer available");
       const checkpoint = JSON.parse(row.resume_json);
       const reply = responseText(row.state, checkpoint);
+      const effects = row.mode === "task" ? subtreeEffects(row.child_run_id) : [];
+      const fulfilled = effects.filter(({ status }) => status === "applied" || status === "verified");
+      const outcome = row.outcome ?? (row.state === "done" ? (row.mode === "question" ? "answered" : "no_action") : null);
+      const verified = row.mode === "question"
+        ? row.state === "done"
+        : outcome === "completed" && fulfilled.length > 0;
+      const note = row.mode === "task" && !verified
+        ? fulfilled.length > 0
+          ? "Only some proposed changes were applied; check 'effects' before reporting completion."
+          : "Receiver performed no actions. Any claim of changes in 'reply' is unverified."
+        : undefined;
       return {
         runId: row.child_run_id, agentName: row.receiverName, state: row.state,
+        outcome, effects, verified,
+        ...(note && { note }),
         ...(reply ? { reply } : { error: "The receiving agent finished without a reply" }),
         ...(checkpoint.webDerived === true || row.input_web === 1 ? { source: "web" } : {}),
       };

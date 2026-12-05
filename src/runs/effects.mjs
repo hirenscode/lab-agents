@@ -40,6 +40,21 @@ function parseArgs(raw) {
   try { return JSON.parse(raw); } catch { return {}; }
 }
 
+export function createSubtreeEffectsQuery(database) {
+  const query = database.prepare(`
+    WITH RECURSIVE tree(id) AS (
+      VALUES(?)
+      UNION ALL
+      SELECT m.child_run_id FROM agent_messages m JOIN tree t ON m.parent_run_id = t.id WHERE m.mode = 'task'
+    )
+    SELECT e.id, e.run_id AS runId, e.approval_id AS approvalId, e.kind,
+      e.object_type AS objectType, e.object_ref AS objectRef, e.status
+    FROM run_effects e JOIN tree t ON e.run_id = t.id
+    ORDER BY e.id
+  `);
+  return (runId) => query.all(runId);
+}
+
 export function createRunEffects(database, now = () => new Date()) {
   const insertEffect = database.prepare(`
     INSERT INTO run_effects(run_id,approval_id,tool_instance_id,kind,object_type,object_ref,status,created_at,updated_at,detail_json)

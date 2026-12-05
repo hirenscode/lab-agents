@@ -130,8 +130,17 @@ test("toolless DBA still answers questions and advertises real actions once equi
   assert.match(dbaTool.function.description, /Accepts: both\. Actions: SQLite Table Creator\./);
 });
 
-test("even with task gate disabled, a text-only DBA claim records zero effects and outcome no_action", async (t) => {
-  const { database, engine } = chain(t, { gateTasks: false });
+test("even with task gate disabled, structured replies pass verified:false and stop false claims up the chain", async (t) => {
+  const toolReplies = new Map();
+  const { database, engine, addTool } = chain(t, {
+    gateTasks: false,
+    chatImpl(input) {
+      const name = input.messages[0].content.match(/^You are ([^.]+)\./)?.[1];
+      const last = input.messages.at(-1);
+      if (last.role === "tool") toolReplies.set(name, JSON.parse(last.content));
+      return scriptedReply(input);
+    },
+  });
   const turn = engine.sendChat(1, 10, "Create the securities_tx table");
   await waitFor(() => engine.get(1, turn.id).state === "done");
   const runs = database.prepare("SELECT id, agent_id, outcome FROM runs ORDER BY id").all();
@@ -140,9 +149,37 @@ test("even with task gate disabled, a text-only DBA claim records zero effects a
     [20, "no_action"],
     [30, "no_action"],
   ]);
-  for (const { id } of runs) assert.deepEqual(engine.get(1, id).effects, []);
-  const doneEvent = engine.events(1, runs[2].id).find(({ kind }) => kind === "done");
-  assert.equal(doneEvent.payload.outcome, "no_action");
+  for (const caller of ["CFO", "Assistant"]) {
+    const received = toolReplies.get(caller);
+    assert.equal(received.outcome, "no_action");
+    assert.equal(received.verified, false);
+    assert.deepEqual(received.effects, []);
+    assert.equal(received.note, "Receiver performed no actions. Any claim of changes in 'reply' is unverified.");
+  }
+  const [chatTurn] = engine.chat(1, 10);
+  assert.equal(chatTurn.outcome, "no_action");
+  assert.deepEqual(chatTurn.effects, []);
+  assert.equal(chatTurn.delegations[0].outcome, "no_action");
+  assert.doesNotMatch(chatTurn.reply, /I have created the `securities_tx` table/);
+  assert.match(chatTurn.reply, /reports no action/);
+
+  // Multi-hop inheritance when DBA actually creates the table with approval
+  addTool(31, 30, "sqlite_table_creator");
+  const realTurn = engine.sendChat(1, 10, "Create securities_tx for real");
+  const approval = await waitFor(() => {
+    const dbaRun = database.prepare("SELECT id FROM runs WHERE agent_id=30 ORDER BY id DESC LIMIT 1").get();
+    return dbaRun && engine.get(1, dbaRun.id).approvals[0];
+  });
+  const dbaRunId = database.prepare("SELECT id FROM runs WHERE agent_id=30 ORDER BY id DESC LIMIT 1").get().id;
+  engine.decide(1, dbaRunId, approval.id, "approved");
+  await waitFor(() => engine.get(1, realTurn.id).state === "done");
+  assert.equal(toolReplies.get("CFO").verified, true);
+  assert.equal(toolReplies.get("Assistant").verified, true);
+  assert.equal(toolReplies.get("Assistant").effects[0].objectRef, "securities_tx");
+  const latestChat = engine.chat(1, 10).at(-1);
+  assert.equal(latestChat.outcome, "completed");
+  assert.equal(latestChat.effects.length, 1);
+  assert.equal(latestChat.effects[0].kind, "sqlite_create_table");
 });
 
 test("run_effects and code-computed outcomes cover completed, awaiting_approval, partial, answered, failed, and skipped", async (t) => {
