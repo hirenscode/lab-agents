@@ -3,7 +3,7 @@ import {
   Accordion, AccordionPanel, Alert, Badge, Button as HexButton, Card as HexCard,
   Dropdown, DropdownItem, EmptyState, FormField, Icon, Modal, NavItem, Spinner, useDesignTokens,
 } from "@hirenscode/hexagon-ui";
-import { runLabels } from "./model.mjs";
+import { outcomeLabels, runLabels } from "./model.mjs";
 
 const buttonVariants = { primary: "filled", secondary: "outline", danger: "filled", plain: "text" };
 
@@ -21,9 +21,23 @@ const tones = {
   scheduled: "info", failed: "error", killed: "error",
 };
 
+const outcomeTones = {
+  completed: "success", answered: "info",
+  proposed: "warning", awaiting_approval: "warning", no_action: "warning",
+  blocked: "warning", unverified_claim: "warning", partial: "warning",
+  failed: "error", skipped: "carbonGray",
+};
+
 export function Status({ state, children }) {
   return <Badge size="medium" variant="subtle" color={tones[state] ?? "carbonGray"} className="status">
     {children ?? runLabels[state] ?? state}
+  </Badge>;
+}
+
+export function Outcome({ outcome }) {
+  if (!outcome) return null;
+  return <Badge size="medium" variant="subtle" color={outcomeTones[outcome] ?? "carbonGray"} className="status outcome-badge">
+    {outcomeLabels[outcome] ?? outcome}
   </Badge>;
 }
 

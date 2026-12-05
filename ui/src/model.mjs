@@ -6,6 +6,19 @@ export const runLabels = {
   done: "Complete", failed: "Failed", killed: "Killed", scheduled: "Scheduled", idle: "Idle",
 };
 
+export const outcomeLabels = {
+  completed: "Completed",
+  proposed: "Proposed",
+  awaiting_approval: "Awaiting approval",
+  answered: "Answered",
+  no_action: "No action taken",
+  blocked: "Blocked",
+  unverified_claim: "Unverified claim",
+  partial: "Partial",
+  failed: "Failed",
+  skipped: "Skipped",
+};
+
 export const typeInfo = {
   datetime: ["DateTime", "System", "Current date and time in a time zone."],
   disk_status: ["Disk Status", "System", "Free and total space on the app's data volume."],

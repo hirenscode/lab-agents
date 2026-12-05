@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ProgressBar } from "@hirenscode/hexagon-ui";
 import { ApprovalCard } from "./Approvals.jsx";
-import { Button, Card, Choice, Empty, ErrorText, Heading, Status, Loading, Link } from "./common.jsx";
+import { Button, Card, Choice, Empty, ErrorText, Heading, Status, Outcome, Loading, Link } from "./common.jsx";
 import { activeStates, completedStates, formatDate, runLabels } from "./model.mjs";
 import { LogOutput, MarkdownAnswer } from "./log-output.mjs";
 import { appendLogEvent, filterLog, logFilters } from "./run-log.mjs";
@@ -113,6 +113,7 @@ export function RunView({ id, api, data, refresh }) {
       description={[`Run #${run.id}`, run.archiveSourceId && `Imported from run #${run.archiveSourceId}`,
         run.started_at && `Started ${formatDate(run.started_at)}`, brain?.name].filter(Boolean).join(" · ")}
       action={<><Status state={run.state} />
+        {run.outcome && !["awaiting_approval", "failed"].includes(run.state) && <Outcome outcome={run.outcome} />}
         <Button onClick={() => setFrozen(frozen ? null : events)}>{frozen ? "Resume log" : "Pause log"}</Button>
         {activeStates.has(run.state) && <Button variant="danger" disabled={busy}
           onClick={() => update(`/runs/${id}/kill`)}>Kill run</Button>}</>} />
@@ -141,6 +142,14 @@ export function RunView({ id, api, data, refresh }) {
         </Card>
       </div>
       <div className="stack">
+        {run.effects?.length > 0 && <Card className="panel">
+          <h2>Effect receipts</h2>
+          <ul>{run.effects.map((effect) => <li key={effect.id}>
+            <strong>{effect.kind.replaceAll("_", " ")}</strong>
+            {effect.objectRef && <> · <code>{effect.objectRef}</code></>}
+            {" "}<span className="muted">({effect.status})</span>
+          </li>)}</ul>
+        </Card>}
         {run.skills?.length > 0 && <Card className="panel">
           <h2>Skills</h2>
           <ul>{run.skills.map(({ id, name, revision }) => <li key={id}>
