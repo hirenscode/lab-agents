@@ -1,5 +1,5 @@
 import { SafetyError } from "../errors.mjs";
-import { toolCapabilities } from "../tools/registry.mjs";
+import { describeActionTools, toolCapabilities } from "../tools/registry.mjs";
 
 export const maxAgentMessageHops = 4;
 const maxMessages = 12;
@@ -34,7 +34,7 @@ function responseText(state, checkpoint) {
     ? last.content?.slice(0, 1600) ?? "" : "";
 }
 
-export function createAgentMessages(database) {
+export function createAgentMessages(database, { gateTasks = true } = {}) {
   const byChild = database.prepare(`
     SELECT m.*, a.name AS senderName FROM agent_messages m
       JOIN runs p ON p.id=m.parent_run_id JOIN agents a ON a.id=p.agent_id
@@ -69,6 +69,21 @@ export function createAgentMessages(database) {
     SELECT r.state FROM agent_messages m JOIN runs r ON r.id=m.child_run_id
     WHERE m.id=? AND m.parent_run_id=?
   `);
+  const ancestor = database.prepare(`
+    SELECT r.agent_id, m.parent_run_id FROM runs r LEFT JOIN agent_messages m ON m.child_run_id=r.id
+    WHERE r.id=? AND r.owner_id=?
+  `);
+  const agentProfile = database.prepare(`
+    SELECT a.id, a.name, a.config_json,
+      (SELECT json_extract(t.spec_json, '$.mode') FROM triggers t
+        WHERE t.agent_id = a.id AND t.kind = 'agent_aware' AND t.enabled = 1) AS awareMode
+    FROM agents a WHERE a.id = ? AND a.owner_id = ? AND a.archived_at IS NULL
+  `);
+  const savedTools = database.prepare(`
+    SELECT t.id, t.type, t.name, t.scope_json, t.permission
+    FROM agent_tools a JOIN tool_instances t ON t.id = a.tool_instance_id AND t.owner_id = a.owner_id
+    WHERE a.agent_id = ? AND a.owner_id = ? ORDER BY t.id
+  `);
   const rootOf = (id) => byChild.get(id)?.root_run_id ?? id;
   const readWorkflow = database.prepare("SELECT web_access, file_changes FROM agent_message_workflows WHERE root_run_id=?");
   const writeWorkflow = database.prepare(`
@@ -76,6 +91,79 @@ export function createAgentMessages(database) {
     ON CONFLICT(root_run_id) DO UPDATE SET
       web_access=max(web_access, excluded.web_access), file_changes=max(file_changes, excluded.file_changes)
   `);
+
+  function loadAgent(ownerId, agentId) {
+    const row = agentProfile.get(agentId, ownerId);
+    if (!row) return null;
+    const tools = savedTools.all(agentId, ownerId).map(({ scope_json, ...tool }) => ({ ...tool, scope: JSON.parse(scope_json) }));
+    return { id: row.id, name: row.name, awareMode: row.awareMode, config: JSON.parse(row.config_json), tools };
+  }
+
+  function chainOf(runId, ownerId) {
+    const ancestors = [];
+    let current = runId;
+    for (let hops = 0; current && hops <= maxAgentMessageHops; hops++) {
+      const member = ancestor.get(current, ownerId);
+      if (!member) break;
+      ancestors.push(member.agent_id);
+      current = member.parent_run_id;
+    }
+    return ancestors;
+  }
+
+  function taskActions(ownerId, agentId, { excluded = [], maxHops = maxAgentMessageHops - 1 } = {}) {
+    const start = loadAgent(ownerId, agentId);
+    if (!start) return { canAct: false, direct: [], delegated: [] };
+    const direct = describeActionTools(start.tools, { database, ownerId });
+    const delegated = [];
+    const seen = new Set([...excluded, agentId]);
+    let level = [start];
+    for (let depth = 0; depth < maxHops && level.length; depth++) {
+      const next = [];
+      for (const sender of level) {
+        const targets = [
+          ...(sender.config.teamIds ?? []),
+          ...sender.tools.filter(({ type }) => type === "agent_message").map(({ scope }) => scope.agentId),
+        ];
+        for (const id of targets) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const target = loadAgent(ownerId, id);
+          if (!target || !["task", "both"].includes(target.awareMode)) continue;
+          delegated.push(...describeActionTools(target.tools, { database, ownerId }));
+          next.push(target);
+        }
+      }
+      level = next;
+    }
+    const uniqueDelegated = [...new Set(delegated)];
+    return { canAct: direct.length > 0 || uniqueDelegated.length > 0, direct, delegated: uniqueDelegated };
+  }
+
+  function describeReceiver(ownerId, targetId, { runId } = {}) {
+    const target = loadAgent(ownerId, targetId);
+    if (!target) return null;
+    const ancestors = runId ? chainOf(runId, ownerId) : [];
+    const maxHops = Math.max(0, maxAgentMessageHops - Math.max(1, ancestors.length));
+    const mode = target.awareMode;
+    if (!mode) {
+      return { name: target.name, accepts: "unavailable", actionsText: "Actions: unavailable (Agent Aware is off)." };
+    }
+    if (mode === "question" || ancestors.includes(targetId) || ancestors.length > maxAgentMessageHops) {
+      return { name: target.name, accepts: mode === "question" ? "question" : "unavailable", actionsText: "Actions: none (questions only)." };
+    }
+    const actions = taskActions(ownerId, targetId, { excluded: ancestors, maxHops });
+    if (!actions.canAct) {
+      const accepts = mode === "both" ? "question" : "none";
+      const note = mode === "both" ? "questions only" : "task delegation unavailable";
+      return { name: target.name, accepts, actionsText: `Actions: none (${note}).` };
+    }
+    const parts = [
+      ...(actions.direct.length ? [actions.direct.join(", ")] : []),
+      ...(actions.delegated.length ? [`via team (${actions.delegated.join(", ")})`] : []),
+    ];
+    return { name: target.name, accepts: mode, actionsText: `Actions: ${parts.join("; ")}.` };
+  }
 
   function reserve(root, capabilities, requireExisting = false) {
     const existing = readWorkflow.get(root);
@@ -95,16 +183,23 @@ export function createAgentMessages(database) {
     const root = incoming?.root_run_id ?? parentId;
     const { count } = database.prepare("SELECT count(*) AS count FROM agent_messages WHERE root_run_id=?").get(root);
     if (count >= maxMessages) deny("This run has reached its agent message limit");
-    const ancestor = database.prepare(`
-      SELECT r.agent_id, m.parent_run_id FROM runs r LEFT JOIN agent_messages m ON m.child_run_id=r.id
-      WHERE r.id=? AND r.owner_id=?
-    `);
+    const ancestors = [];
     let current = parentId;
     for (let hops = 0; current; hops++) {
       if (hops >= maxAgentMessageHops) deny("This run has reached its agent message depth limit");
       const member = ancestor.get(current, sender.owner_id);
       if (!member || member.agent_id === recipient.id) deny("An agent message cannot revisit an agent in its current chain");
+      ancestors.push(member.agent_id);
       current = member.parent_run_id;
+    }
+
+    if (gateTasks && request.mode === "task") {
+      const actions = taskActions(sender.owner_id, recipient.id, {
+        excluded: ancestors, maxHops: maxAgentMessageHops - ancestors.length,
+      });
+      if (!actions.canAct) {
+        deny(`${recipient.name} has no action tools for a delegated task; use question mode instead`);
+      }
     }
 
     const from = toolCapabilities(sender.tools);
@@ -115,6 +210,7 @@ export function createAgentMessages(database) {
 
   return {
     incoming: (childRunId) => byChild.get(childRunId),
+    describeReceiver,
     recent: (ownerId) => recent.all(ownerId),
     conversation(ownerId, runId) {
       return exchanges.all(ownerId, runId, runId).map(({ resume_json, ...exchange }) => ({

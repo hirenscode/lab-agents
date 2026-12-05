@@ -3,8 +3,10 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { openDatabase } from "../src/db/database.mjs";
 import { createPathGuard } from "../src/safety/path-guard.mjs";
-import { createToolRegistry, assertToolMix } from "../src/tools/registry.mjs";
+import { applySqliteTableProposal, proposeCreateTable } from "../src/tools/sqlite-tables.mjs";
+import { createToolRegistry, assertToolMix, describeActionTools } from "../src/tools/registry.mjs";
 
 function fixture(t) {
   const dataDir = mkdtempSync(join(tmpdir(), "lab-tools-"));
@@ -136,4 +138,29 @@ test("portfolio reports exact market dates and computes fractional positions acr
   });
   assert.equal((await registry.run(instance, { symbol: "OTHER" })).status, "holdings_missing");
   await assert.rejects(registry.run(instance, { symbol: "NVDA", date: "2026-02-30" }), { code: "portfolio_data" });
+});
+
+test("describeActionTools lists only action tools with their mount or managed table target", (t) => {
+  const { dataDir, tool } = fixture(t);
+  const database = openDatabase(join(dataDir, "actions.sqlite"));
+  t.after(() => database.close());
+  database.exec("INSERT INTO users(id,dsm_username,role,created_at) VALUES(1,'one','user','now')");
+  const proposal = proposeCreateTable(database, { name: "securities_tx", columns: [{ name: "asset", type: "TEXT" }] });
+  const created = applySqliteTableProposal(database, 1, proposal, () => new Date());
+  const actions = describeActionTools([
+    tool("datetime"),
+    tool("sqlite_reader", { tableId: created.tableId }),
+    tool("file_writer", { mountId: "data", folder: "docs" }, "propose"),
+    tool("sqlite_table_creator", {}, "propose"),
+    tool("sqlite_log", { tableId: created.tableId }, "propose"),
+    tool("sqlite_table_dropper", { tableId: 999 }, "propose"),
+    tool("personality_proposal", {}, "propose"),
+  ], { database, ownerId: 1 });
+  assert.deepEqual(actions, [
+    "File Writer(data/docs)",
+    "SQLite Table Creator",
+    "SQLite Log(securities_tx)",
+    "SQLite Table Dropper(unavailable)",
+    "Personality Proposal",
+  ]);
 });

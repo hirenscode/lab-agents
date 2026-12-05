@@ -21,6 +21,14 @@ const sqliteTableScope = object({ tableId });
 const fileArg = object({ path: string });
 const moverScope = object({ ...mountScope.properties, requireDuplicate: { type: "boolean" } }, ["mountId"]);
 const webTools = new Set(["web_fetch", "web_search", "weather"]);
+const actionLabels = {
+  file_writer: "File Writer",
+  sqlite_table_creator: "SQLite Table Creator",
+  sqlite_table_dropper: "SQLite Table Dropper",
+  sqlite_log: "SQLite Log",
+  file_mover: "File Mover",
+  personality_proposal: "Personality Proposal",
+};
 const fileDescription = (scope) => `${scope.mountId}/${scope.folder || ""}`;
 
 function invalid(message) {
@@ -265,6 +273,28 @@ export function toolCapabilities(instances) {
     web: instances.some(({ type }) => webTools.has(type)),
     files: instances.some(({ permission, type }) => permission !== "read" && type !== "personality_proposal"),
   };
+}
+
+export function describeActionTools(instances, { database, ownerId } = {}) {
+  return instances.filter(({ permission }) => permission !== "read").map((tool) => {
+    const label = actionLabels[tool.type] ?? tool.name ?? tool.type;
+    if (tool.scope?.tableId !== undefined) {
+      if (database && ownerId !== undefined) {
+        try {
+          return `${label}(${getSqliteTable(database, ownerId, tool.scope.tableId).name})`;
+        } catch (error) {
+          if (!(error instanceof SafetyError)) throw error;
+          return `${label}(unavailable)`;
+        }
+      }
+      return `${label}(#${tool.scope.tableId})`;
+    }
+    if (tool.scope?.mountId) {
+      const target = tool.scope.folder ? `${tool.scope.mountId}/${tool.scope.folder}` : tool.scope.mountId;
+      return `${label}(${target})`;
+    }
+    return label;
+  });
 }
 
 export function assertToolMix(instances) {

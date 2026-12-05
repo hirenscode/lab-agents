@@ -34,6 +34,12 @@ try {
   const dba = ensureAgent("QA DBA", { description: "Database Administrator", task: "Create and manage database tables." });
   const cfo = ensureAgent("QA CFO", { description: "Chief Finance Officer", task: "Coordinate finance work with the DBA.", teamIds: [dba] });
   const ea = ensureAgent("QA Assistant", { description: "Executive Assistant", task: "Route requests to the right teammate.", teamIds: [cfo] });
+  let cfoTool = database.prepare("SELECT id FROM tool_instances WHERE owner_id=? AND type='personality_proposal' AND name='CFO Notes'").get(user.id)?.id;
+  if (!cfoTool) {
+    cfoTool = Number(database.prepare("INSERT INTO tool_instances(owner_id,type,name,scope_json,permission,created_at) VALUES(?,'personality_proposal','CFO Notes','{}','propose',?)")
+      .run(user.id, now).lastInsertRowid);
+  }
+  database.prepare("INSERT OR IGNORE INTO agent_tools(agent_id,tool_instance_id,owner_id) VALUES(?,?,?)").run(cfo, cfoTool, user.id);
   aware(dba);
   aware(cfo);
   console.log(JSON.stringify({ owner: username, brainUrl, agents: { ea, cfo, dba } }));
